@@ -5,7 +5,19 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.0.0]
+
+The first stable release, and the one `cargo add tauri-plugin-hwinfo` and
+`npm install tauri-plugin-hwinfo` now resolve to. Coming from 0.2.x, the
+contract was rewritten in
+[1.0.0-alpha.1](https://github.com/nikolchaa/tauri-plugin-hwinfo/blob/main/CHANGELOG.md#100-alpha1):
+every section has a new shape, and the
+[README](https://github.com/nikolchaa/tauri-plugin-hwinfo#readme)'s
+*Migrating from 0.x* section maps the old calls to the new ones.
+
+Since the alphas: native Android and iOS backends, Linux scans that no longer
+stall on firmware, each Linux display's real current mode, and a contract that
+1.x releases can extend without breaking callers.
 
 ### Added
 
