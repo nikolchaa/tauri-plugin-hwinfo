@@ -30,6 +30,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- `os.version` on Linux is `VERSION_ID` from `/etc/os-release` as written
+  (`"45"`, `"24.04"`), where `os_info` used to rewrite it as semver
+  (`"45.0.0"`, `"24.4.0"`). macOS reads it from `kern.osproductversion`.
+- Faster summary scans on Linux. The CPU section reads `/proc/cpuinfo` once
+  instead of three times (2.2 → 1.0 ms on a 24-thread Ryzen), and the OS
+  section no longer starts `lsb_release` and `getconf` (0.9 → 0.2 ms). AMD
+  GPUs, named from `amdgpu.ids`, skip the 1.5 MB `pci.ids` parse.
 - AMD GPUs on Linux are named the way AMD sells them: `"AMD Radeon RX 6950
   XT"` rather than `pci.ids`' silicon name, `"Navi 21 [Radeon RX 6950 XT]"`.
   The name comes from the `amdgpu.ids` table libdrm installs, and only on an

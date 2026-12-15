@@ -147,6 +147,7 @@ pub fn os(_ctx: &mut Ctx) -> OsNative {
         .any(|p| props::get(p).as_deref() == Some("1"));
 
     OsNative {
+        version: None,
         // `Build.ID`
         build: props::get("ro.build.id"),
         edition: None,

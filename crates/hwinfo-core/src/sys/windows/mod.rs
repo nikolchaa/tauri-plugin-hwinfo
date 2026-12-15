@@ -940,6 +940,7 @@ pub fn os(ctx: &mut Ctx) -> OsNative {
     };
 
     OsNative {
+        version: None,
         build,
         edition: registry::current_version("EditionID"),
         codename: registry::current_version("DisplayVersion"),

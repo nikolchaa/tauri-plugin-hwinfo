@@ -593,6 +593,7 @@ pub fn os(ctx: &mut Ctx) -> OsNative {
     });
 
     OsNative {
+        version: sysctl::string("kern.osproductversion"),
         // `kern.osversion` is the build identifier `sw_vers -buildVersion`
         // prints, without the process.
         build: sysctl::string("kern.osversion"),

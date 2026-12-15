@@ -1246,6 +1246,9 @@ pub fn os(_ctx: &mut Ctx) -> OsNative {
     let release = os_release();
 
     OsNative {
+        // Verbatim: `os_info` rewrites it as semver ("24.04" → "24.4.0") and
+        // spawns `lsb_release` and `getconf` on the way.
+        version: release.get("VERSION_ID").cloned(),
         build: None,
         edition: release.get("VARIANT").cloned(),
         codename: release

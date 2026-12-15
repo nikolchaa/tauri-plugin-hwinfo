@@ -143,6 +143,7 @@ pub fn board(_ctx: &mut Ctx) -> Board {
 
 pub fn os(_ctx: &mut Ctx) -> OsNative {
     OsNative {
+        version: None,
         // e.g. "22B83".
         build: sysctl::string("kern.osversion"),
         edition: None,

@@ -6,7 +6,10 @@ use crate::sys;
 
 pub fn collect(ctx: &mut Ctx) -> Os {
     let native = sys::os(ctx);
-    let info = os_info::get();
+    let mobile = cfg!(any(target_os = "android", target_os = "ios"));
+    // `os_info` spawns helper processes on Linux and macOS, so it is only
+    // asked when the backend has no version, or on mobile for the OS name.
+    let info = (mobile || native.version.is_none()).then(os_info::get);
 
     let family = if cfg!(target_os = "windows") {
         "windows"
@@ -18,19 +21,21 @@ pub fn collect(ctx: &mut Ctx) -> Os {
         std::env::consts::OS
     };
 
-    // `os_info` knows the marketing edition; `sysinfo` knows what the kernel
-    // says. Prefer whichever is more specific for each field.
-    let version = clean(info.version().to_string())
+    let version = native
+        .version
+        .clone()
+        .or_else(|| info.as_ref().and_then(|i| clean(i.version().to_string())))
         .or_else(|| clean_opt(System::os_version().ok()))
         .unwrap_or_else(|| "Unknown".into());
+    let os_type = || info.as_ref().and_then(|i| clean(i.os_type().to_string()));
 
     // On mobile `sysinfo` answers with the wrong thing entirely: the handset
     // model (`ro.product.model`) on Android and the kernel type ("Darwin") on
     // iOS. `os_info` names the OS itself there.
-    let name = if cfg!(any(target_os = "android", target_os = "ios")) {
-        clean(info.os_type().to_string())
+    let name = if mobile {
+        os_type()
     } else {
-        clean_opt(System::name().ok()).or_else(|| clean(info.os_type().to_string()))
+        clean_opt(System::name().ok()).or_else(os_type)
     };
 
     Os {
@@ -40,8 +45,12 @@ pub fn collect(ctx: &mut Ctx) -> Os {
         long_version: clean_opt(System::long_os_version().ok()),
         kernel_version: clean_opt(System::kernel_version().ok()),
         build: native.build,
-        edition: native.edition.or_else(|| clean_opt(info.edition())),
-        codename: native.codename.or_else(|| clean_opt(info.codename())),
+        edition: native
+            .edition
+            .or_else(|| info.as_ref().and_then(|i| clean_opt(i.edition()))),
+        codename: native
+            .codename
+            .or_else(|| info.as_ref().and_then(|i| clean_opt(i.codename()))),
         distribution_id: clean(System::distribution_id()),
         architecture: System::cpu_arch(),
         uptime_secs: System::uptime().unwrap_or(0),
