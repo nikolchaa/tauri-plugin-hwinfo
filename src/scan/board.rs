@@ -9,7 +9,7 @@ pub fn collect(ctx: &mut Ctx) -> Board {
     // a value; `sysinfo` fills the gaps portably.
     let mut board = sys::board(ctx);
 
-    if let Some(mb) = Motherboard::new() {
+    if let Ok(mb) = Motherboard::new() {
         board.manufacturer = board.manufacturer.or_else(|| clean_opt(mb.vendor_name()));
         board.product = board.product.or_else(|| clean_opt(mb.name()));
         board.version = board.version.or_else(|| clean_opt(mb.version()));
@@ -23,19 +23,25 @@ pub fn collect(ctx: &mut Ctx) -> Board {
     s.manufacturer = s
         .manufacturer
         .take()
-        .or_else(|| clean_opt(Product::vendor_name()));
-    s.product = s.product.take().or_else(|| clean_opt(Product::name()));
-    s.version = s.version.take().or_else(|| clean_opt(Product::version()));
-    s.family = s.family.take().or_else(|| clean_opt(Product::family()));
+        .or_else(|| clean_opt(Product::vendor_name().ok()));
+    s.product = s.product.take().or_else(|| clean_opt(Product::name().ok()));
+    s.version = s
+        .version
+        .take()
+        .or_else(|| clean_opt(Product::version().ok()));
+    s.family = s
+        .family
+        .take()
+        .or_else(|| clean_opt(Product::family().ok()));
     s.sku = s
         .sku
         .take()
-        .or_else(|| clean_opt(Product::stock_keeping_unit()));
-    s.uuid = s.uuid.take().or_else(|| clean_opt(Product::uuid()));
+        .or_else(|| clean_opt(Product::stock_keeping_unit().ok()));
+    s.uuid = s.uuid.take().or_else(|| clean_opt(Product::uuid().ok()));
     s.serial = s
         .serial
         .take()
-        .or_else(|| clean_opt(Product::serial_number()));
+        .or_else(|| clean_opt(Product::serial_number().ok()));
 
     if !ctx.mode.is_unsafe() {
         board.serial = None;

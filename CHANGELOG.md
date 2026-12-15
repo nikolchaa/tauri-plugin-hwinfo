@@ -71,6 +71,12 @@ stall on firmware, each Linux display's real current mode, and a contract that
   `amdgpu`'s `board_info` (discrete only) and `in1_input` (APUs only), the
   proprietary NVIDIA driver, and hypervisor vendor IDs. Where none of these
   settles it, the answer stays `unknown` rather than a guess.
+- iOS builds failed inside `sysinfo`. `libc` 0.2.190 removed iOS constants
+  `sysinfo` 0.39 imported
+  ([rust-lang/libc#5650](https://github.com/rust-lang/libc/issues/5650)), and
+  pinning `libc` to 0.2.189 stopped working once `socket2` 0.6.7, which Tauri
+  pulls in, began requiring 0.2.190. `sysinfo` is now 0.40, which builds
+  against current `libc`, so iOS apps need no pin.
 - `rust-version` claimed 1.82, but `sysinfo` 0.39 requires Rust 1.95, so older
   toolchains failed inside the dependency instead of with a clear MSRV error.
   The declared minimum is now 1.95.
@@ -80,13 +86,6 @@ stall on firmware, each Linux display's real current mode, and a contract that
   Vulkan, the loader warning quoted every path dyld searched, including ones
   under `/Users/<name>/`. The Vulkan loader warning is now a fixed message,
   and in safe mode every warning has the home directory shortened to `~`.
-
-### Documentation
-
-- iOS builds fail inside `sysinfo` with `libc` 0.2.190 or later, which removed
-  iOS constants `sysinfo` 0.39 imports
-  ([rust-lang/libc#5650](https://github.com/rust-lang/libc/issues/5650)). The
-  README gives the lockfile pin that works around it until `sysinfo` 0.40.
 
 ### CI
 

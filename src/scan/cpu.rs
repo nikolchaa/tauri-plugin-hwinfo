@@ -25,23 +25,29 @@ pub fn collect(ctx: &mut Ctx) -> Vec<Cpu> {
         CpuRefreshKind::nothing().with_frequency()
     };
 
-    let mut sys_info = System::new_with_specifics(RefreshKind::nothing().with_cpu(refresh));
-    if with_load {
+    let mut sys_info = match System::new_with_specifics(RefreshKind::nothing().with_cpu(refresh)) {
+        Ok(sys_info) => Some(sys_info),
+        Err(e) => {
+            ctx.warn(format!("cpu: per-core data unavailable: {e}"));
+            None
+        }
+    };
+    if let (true, Some(sys_info)) = (with_load, sys_info.as_mut()) {
         std::thread::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL);
         sys_info.refresh_cpu_all();
     }
+    let cpus: &[sysinfo::Cpu] = sys_info.as_ref().map(System::cpus).unwrap_or_default();
 
-    let logical: Vec<CpuCore> = sys_info
-        .cpus()
+    let logical: Vec<CpuCore> = cpus
         .iter()
         .map(|c| CpuCore {
             id: c.name().to_string(),
-            usage_percent: with_load.then(|| c.cpu_usage()),
+            usage_percent: with_load.then(|| c.usage()),
             frequency: (c.frequency() > 0).then_some(c.frequency() as u32),
         })
         .collect();
 
-    let portable = Portable::new(&sys_info, with_load);
+    let portable = Portable::new(sys_info.as_ref(), with_load);
     let cpuid = CpuIdFacts::probe();
     let natives = sys::cpu(ctx);
 
@@ -206,15 +212,16 @@ struct Portable {
 }
 
 impl Portable {
-    fn new(sys_info: &System, with_load: bool) -> Self {
-        let first = sys_info.cpus().first();
+    fn new(sys_info: Option<&System>, with_load: bool) -> Self {
+        let cpus: &[sysinfo::Cpu] = sys_info.map(System::cpus).unwrap_or_default();
+        let first = cpus.first();
         Self {
             vendor_id: first.and_then(|c| clean(c.vendor_id())),
             brand: first.and_then(|c| clean(c.brand())),
             architecture: System::cpu_arch(),
-            logical_count: sys_info.cpus().len() as u32,
-            physical_cores: System::physical_core_count().map(|c| c as u32),
-            global_usage: with_load.then(|| sys_info.global_cpu_usage()),
+            logical_count: cpus.len() as u32,
+            physical_cores: System::physical_core_count().ok().map(|c| c as u32),
+            global_usage: sys_info.filter(|_| with_load).map(System::global_cpu_usage),
             // Enumerating sensors means another WMI namespace on Windows, so
             // it rides along with the rest of the live state.
             temperature_c: with_load.then(package_temperature).flatten(),
@@ -228,10 +235,10 @@ impl Portable {
 /// on Intel, `TC0P` on Intel Macs. Anything matching is better than nothing;
 /// per-core sensors are used only if no package sensor exists.
 fn package_temperature() -> Option<f32> {
-    let components = sysinfo::Components::new_with_refreshed_list();
+    let components = sysinfo::Components::new_with_refreshed_list().ok()?;
     let mut best: Option<f32> = None;
 
-    for component in components.list() {
+    for component in &components {
         let label = component.label().to_ascii_lowercase();
         let Some(temp) = component.temperature() else {
             continue;

@@ -6,19 +6,25 @@ use crate::sys;
 
 pub fn collect(ctx: &mut Ctx) -> Vec<NetworkInterface> {
     let native = sys::network(ctx);
-    let networks = Networks::new_with_refreshed_list();
+    let networks = match Networks::new_with_refreshed_list() {
+        Ok(networks) => networks,
+        Err(e) => {
+            ctx.warn(format!("network: interfaces unavailable: {e}"));
+            return Vec::new();
+        }
+    };
 
     let mut out: Vec<NetworkInterface> = networks
-        .list()
         .iter()
         .map(|(name, data)| {
-            let extra = native.get(name).cloned().unwrap_or_default();
+            let name = name.to_string_lossy().into_owned();
+            let extra = native.get(&name).cloned().unwrap_or_default();
             let mac =
                 (!data.mac_address().is_unspecified()).then(|| data.mac_address().to_string());
             let ips: Vec<String> = data.ip_networks().iter().map(|n| n.to_string()).collect();
 
             NetworkInterface {
-                name: name.clone(),
+                name,
                 description: extra.description,
                 state: state_name(data.operational_state()).to_string(),
                 mtu: (data.mtu() > 0).then_some(data.mtu()),

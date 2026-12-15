@@ -15,8 +15,17 @@ pub fn collect(ctx: &mut Ctx) -> Storage {
         }
     }
 
-    let volumes = Disks::new_with_refreshed_list()
-        .list()
+    let mounted = match Disks::new_with_refreshed_list() {
+        Ok(mounted) => mounted,
+        Err(e) => {
+            ctx.warn(format!("storage: mounted volumes unavailable: {e}"));
+            return Storage {
+                disks,
+                volumes: Vec::new(),
+            };
+        }
+    };
+    let volumes = mounted
         .iter()
         .map(|d| {
             let total = d.total_space();

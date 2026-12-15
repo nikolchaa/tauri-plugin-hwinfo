@@ -186,14 +186,5 @@ jobs:
           target: ${{ matrix.target }}
           components: clippy
 
-      # libc 0.2.190 dropped iOS constants that sysinfo 0.39 imports
-      # (rust-lang/libc#5650), and sysinfo will only fix it in 0.40. Pinning
-      # keeps this job checking our code meanwhile. Remove with sysinfo 0.40.
-      - name: Pin libc for iOS
-        if: matrix.target == 'aarch64-apple-ios'
-        run: |
-          cargo generate-lockfile
-          cargo update -p libc --precise 0.2.189
-
       - name: Clippy (${{ matrix.target }})
         run: cargo clippy --lib --all-features --target ${{ matrix.target }} -- -D warnings
