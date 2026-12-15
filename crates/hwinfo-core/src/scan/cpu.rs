@@ -25,12 +25,25 @@ pub fn collect(ctx: &mut Ctx) -> Vec<Cpu> {
         CpuRefreshKind::nothing().with_frequency()
     };
 
-    let mut sys_info = match System::new_with_specifics(RefreshKind::nothing().with_cpu(refresh)) {
-        Ok(sys_info) => Some(sys_info),
-        Err(e) => {
-            ctx.warn(format!("cpu: per-core data unavailable: {e}"));
-            None
+    let natives = sys::cpu(ctx);
+    // On Linux the backend's own /proc/cpuinfo pass already has everything
+    // below `full`, and that file costs ~0.3 ms per read on x86.
+    let covered = cfg!(target_os = "linux")
+        && !natives.is_empty()
+        && natives
+            .iter()
+            .all(|n| n.model.is_some() && n.threads.is_some() && n.physical_cores.is_some());
+
+    let mut sys_info = if with_load || !covered {
+        match System::new_with_specifics(RefreshKind::nothing().with_cpu(refresh)) {
+            Ok(sys_info) => Some(sys_info),
+            Err(e) => {
+                ctx.warn(format!("cpu: per-core data unavailable: {e}"));
+                None
+            }
         }
+    } else {
+        None
     };
     if let (true, Some(sys_info)) = (with_load, sys_info.as_mut()) {
         std::thread::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL);
@@ -47,9 +60,8 @@ pub fn collect(ctx: &mut Ctx) -> Vec<Cpu> {
         })
         .collect();
 
-    let portable = Portable::new(sys_info.as_ref(), with_load);
+    let portable = Portable::new(sys_info.as_ref(), with_load, covered);
     let cpuid = CpuIdFacts::probe();
-    let natives = sys::cpu(ctx);
 
     let package_count = natives.len().max(1);
     let cores_per_package = if package_count > 1 && logical.len() >= package_count {
@@ -212,7 +224,7 @@ struct Portable {
 }
 
 impl Portable {
-    fn new(sys_info: Option<&System>, with_load: bool) -> Self {
+    fn new(sys_info: Option<&System>, with_load: bool, covered: bool) -> Self {
         let cpus: &[sysinfo::Cpu] = sys_info.map(System::cpus).unwrap_or_default();
         let first = cpus.first();
         Self {
@@ -220,7 +232,10 @@ impl Portable {
             brand: first.and_then(|c| clean(c.brand())),
             architecture: System::cpu_arch(),
             logical_count: cpus.len() as u32,
-            physical_cores: System::physical_core_count().ok().map(|c| c as u32),
+            physical_cores: (!covered)
+                .then(System::physical_core_count)
+                .and_then(Result::ok)
+                .map(|c| c as u32),
             global_usage: sys_info.filter(|_| with_load).map(System::global_cpu_usage),
             // Enumerating sensors means another WMI namespace on Windows, so
             // it rides along with the rest of the live state.

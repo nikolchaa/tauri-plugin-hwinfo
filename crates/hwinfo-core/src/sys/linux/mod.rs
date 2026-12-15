@@ -140,6 +140,12 @@ fn max_frequency() -> Option<u32> {
     let entries = std::fs::read_dir(CPU_ROOT).ok()?;
     entries
         .flatten()
+        .filter(|entry| {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            name.strip_prefix("cpu")
+                .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        })
         .filter_map(|entry| {
             read_khz(&format!(
                 "{}/cpufreq/cpuinfo_max_freq",
