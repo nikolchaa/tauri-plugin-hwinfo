@@ -89,10 +89,25 @@ jobs:
         id: auth
         uses: rust-lang/crates-io-auth-action@v1
 
-      # Publishes both workspace crates, hwinfo-core first: the plugin's
-      # manifest pins the engine version that has to exist by then. Each
-      # crate needs this workflow registered as its trusted publisher.
+      # hwinfo-core first: the plugin's manifest pins the engine version, which
+      # has to exist by then. A crate whose version is already on crates.io is
+      # skipped rather than failed, so a run can finish what an earlier one
+      # started, and an engine release published by hand (a brand-new crate's
+      # first upload needs an API token) does not block the plugin. Each crate
+      # needs this workflow registered as its trusted publisher.
       - name: Publish to crates.io
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
-        run: cargo publish --workspace
+          VERSION: ${{ inputs.version || github.ref_name }}
+        run: |
+          version="${VERSION#v}"
+          for crate in hwinfo-core tauri-plugin-hwinfo; do
+            status="$(curl -s -o /dev/null -w '%{http_code}' \
+              -A 'tauri-plugin-hwinfo release workflow (github.com/nikolchaa/tauri-plugin-hwinfo)' \
+              "https://crates.io/api/v1/crates/$crate/$version")"
+            if [ "$status" = "200" ]; then
+              echo "$crate $version is already on crates.io; skipping."
+            else
+              cargo publish -p "$crate"
+            fi
+          done
