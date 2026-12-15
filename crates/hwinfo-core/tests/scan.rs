@@ -3,18 +3,18 @@
 //! These assert on the shape of the contract rather than on specific values,
 //! so they hold on any machine.
 
-use tauri_plugin_hwinfo::{DetailLevel, ScanMode, ScanOptions, Section, SystemInfo};
+use hwinfo_core::{DetailLevel, ScanMode, ScanOptions, Section, SystemInfo};
 
 fn scan(mode: ScanMode, sections: Option<Vec<Section>>) -> SystemInfo {
     let options = ScanOptions::new().mode(mode).detail(DetailLevel::Full);
-    tauri_plugin_hwinfo::scan_blocking(match sections {
+    hwinfo_core::scan_blocking(match sections {
         Some(sections) => options.sections(sections),
         None => options,
     })
 }
 
 fn scan_at(detail: DetailLevel, sections: &[Section]) -> SystemInfo {
-    tauri_plugin_hwinfo::scan_blocking(
+    hwinfo_core::scan_blocking(
         ScanOptions::new()
             .mode(ScanMode::Safe)
             .detail(detail)

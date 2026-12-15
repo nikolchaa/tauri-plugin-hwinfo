@@ -109,7 +109,7 @@ jobs:
             pocl-opencl-icd
 
       # Ground truth for report-shape questions. The parsers in
-      # src/sys/macos/mod.rs are written against these documents; when Apple
+      # crates/hwinfo-core/src/sys/macos/mod.rs are written against these documents; when Apple
       # reshuffles keys, this output is the spec.
       - name: Dump system_profiler reports (macOS diagnostics)
         if: runner.os == 'macOS' && inputs.profiler-dump

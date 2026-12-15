@@ -905,11 +905,19 @@ mod tests {
             "DiskKind": variants!(DiskKind: Hdd, Ssd, Unknown),
             "BatteryState": variants!(BatteryState: Charging, Discharging, Empty, Full, Unknown),
         });
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/contract/enums.json");
-        let fixture: Value = serde_json::from_str(
-            &std::fs::read_to_string(path).expect("tests/contract/enums.json is readable"),
-        )
-        .expect("tests/contract/enums.json is JSON");
+        // The fixtures live at the repository root, beside the TypeScript
+        // check that shares them; a copy of the crate unpacked from crates.io
+        // has no repository around it.
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/contract/enums.json"
+        );
+        let Ok(text) = std::fs::read_to_string(path) else {
+            eprintln!("skipped: {path} is not present outside the repository");
+            return;
+        };
+        let fixture: Value =
+            serde_json::from_str(&text).expect("tests/contract/enums.json is JSON");
         assert_eq!(fixture, models, "tests/contract/enums.json is out of date");
     }
 

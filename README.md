@@ -294,14 +294,26 @@ let info = app
     .await?;
 ```
 
-There is also a Tauri-free entry point for CLI tools and tests. It returns
-everything the plugin does, except the display fields only a window system
-knows: `scaleFactor` reads `1.0`, and on Linux the position and primary flag
-are unset:
+### Without Tauri: `hwinfo-core`
+
+The detection engine is its own crate,
+[`hwinfo-core`](https://crates.io/crates/hwinfo-core), for CLI tools, services
+and anything else with no Tauri in it. It carries none of Tauri's dependency
+tree, so it builds in seconds and needs no GTK or WebKit headers:
+
+```toml
+[dependencies]
+hwinfo-core = "1"
+```
 
 ```rust
-let info = tauri_plugin_hwinfo::scan_blocking(ScanOptions::default());
+let info = hwinfo_core::scan_blocking(ScanOptions::default());
 ```
+
+It returns everything the plugin does, except the display fields only a window
+system knows: `scaleFactor` reads `1.0`, and on Linux the position and primary
+flag are unset. Inside a Tauri project, `tauri_plugin_hwinfo::scan_blocking`
+is the same function, and every type the plugin exports is `hwinfo-core`'s.
 
 Try it against your own machine:
 

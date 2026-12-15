@@ -3,7 +3,8 @@
 Every field the plugin can return, what populates it, and when it is `null`.
 
 The canonical definitions live in [`guest-js/index.ts`](../guest-js/index.ts)
-and the Rust types in [`src/models.rs`](../src/models.rs); both carry the same
+and the Rust types in
+[`crates/hwinfo-core/src/models.rs`](../crates/hwinfo-core/src/models.rs); both carry the same
 documentation inline. This page is the flat, searchable view. CI holds the two
 together: the fixtures in [`tests/contract/`](../tests/contract/) must
 round-trip through the Rust types unchanged and type-check against the
@@ -218,8 +219,10 @@ Linux reads `/sys/block`; Windows merges two WMI classes.
 | `manufactureYear` | `number?` | | ✅ | ✅ | ❌ | |
 | `serial` | `string?` | `unsafe` | ✅ | ✅ | ✅ | EDID serial. |
 
-> The display section needs a windowing runtime, so
-> [`scan_blocking`](../src/lib.rs) returns it empty.
+> Without a window system, as from
+> [`scan_blocking`](../crates/hwinfo-core/src/lib.rs), each display comes from
+> the platform alone: `scaleFactor` reads `1.0`, and on Linux `positionX` /
+> `positionY` read `0` and `isPrimary` reads `false`.
 
 ## `battery[]` — `Battery`
 

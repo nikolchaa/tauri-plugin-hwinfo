@@ -26,24 +26,55 @@ pub struct Ctx {
     pub mode: ScanMode,
     pub detail: DetailLevel,
     warnings: Vec<String>,
-    /// Monitors handed in by the Tauri runtime, since the collectors run off
-    /// the main thread and cannot reach the window system themselves on every
-    /// platform.
+    /// Monitors handed in by the host's window system (the Tauri runtime, in
+    /// the plugin), since the collectors run off the main thread and cannot
+    /// reach the window system themselves on every platform.
     pub(crate) monitors: Vec<MonitorHint>,
     /// Output of helper processes, memoised for the life of one scan.
     probes: std::collections::HashMap<String, Result<String, String>>,
 }
 
-/// The portable slice of monitor data Tauri can give us.
+/// A monitor as the host's window system reports it.
+///
+/// Only a window system knows the DPI scale factor and the layout of the
+/// desktop, so integrations that have one (the Tauri plugin does) hand their
+/// monitor list in through [`crate::scan_with_monitors`]. The scan merges each
+/// hint with what the platform reports natively: refresh rate, EDID identity
+/// and physical size.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct MonitorHint {
+    /// Output name, e.g. `"DP-3"` or `"\\\\.\\DISPLAY1"`. Used to match the native entry.
     pub name: Option<String>,
+    /// Width of the current mode in physical pixels.
     pub width: u32,
+    /// Height of the current mode in physical pixels.
     pub height: u32,
+    /// Left edge on the virtual desktop, in physical pixels.
     pub position_x: i32,
+    /// Top edge on the virtual desktop, in physical pixels.
     pub position_y: i32,
+    /// DPI scale factor, e.g. `1.5`.
     pub scale_factor: f64,
+    /// Whether this is the primary monitor.
     pub is_primary: bool,
+}
+
+impl MonitorHint {
+    /// A monitor of `width` × `height` physical pixels at the desktop origin,
+    /// with no name, a scale factor of `1.0` and not primary. Set the other
+    /// fields directly.
+    pub fn new(width: u32, height: u32) -> Self {
+        Self {
+            name: None,
+            width,
+            height,
+            position_x: 0,
+            position_y: 0,
+            scale_factor: 1.0,
+            is_primary: false,
+        }
+    }
 }
 
 impl Ctx {

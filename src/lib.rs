@@ -29,14 +29,12 @@ use tauri::{
 
 mod commands;
 mod error;
-mod models;
-mod scan;
-mod sys;
 
 pub use error::{Error, Result};
-pub use models::*;
-
-use scan::{Ctx, MonitorHint};
+/// The data contract and the detection engine. Everything detection-related
+/// lives in [`hwinfo_core`]; this crate adds the Tauri commands, permissions
+/// and the window system's monitor list on top.
+pub use hwinfo_core::*;
 
 /// Configures the plugin before it is registered.
 #[derive(Debug, Clone, Default)]
@@ -91,25 +89,22 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
     Builder::new().build()
 }
 
-/// Run a scan without a Tauri application.
+/// Run a scan without a Tauri application: [`hwinfo_core::scan_blocking`].
 ///
-/// Useful for CLI tools, build scripts and tests. Every section is what the
-/// plugin returns, except that `display` comes from the platform backend
-/// alone: with no window system connection `scaleFactor` reads `1.0`, and on
-/// Linux `positionX` / `positionY` read `0` and `isPrimary` reads `false`.
+/// Useful for build scripts and tests inside a Tauri project. A program with
+/// no Tauri in it should depend on [`hwinfo_core`] directly and skip the
+/// Tauri dependency tree.
 ///
-/// This blocks the calling thread for the duration of the scan, which at
-/// [`DetailLevel::Full`] includes a CPU load sampling interval.
+/// Every section is what the plugin returns, except that `display` comes from
+/// the platform backend alone: with no window system connection `scaleFactor`
+/// reads `1.0`, and on Linux `positionX` / `positionY` read `0` and
+/// `isPrimary` reads `false`.
 ///
 /// The [`Builder::allow_unsafe_scan`] gate does not apply here - it exists to
 /// stop a *frontend* from requesting identifiers, and Rust callers are already
 /// on the trusted side of that boundary.
 pub fn scan_blocking(options: ScanOptions) -> SystemInfo {
-    let sections = options
-        .sections
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| Section::ALL.to_vec());
-    scan::run(Ctx::new(options.mode, options.detail), &sections)
+    hwinfo_core::scan_blocking(options)
 }
 
 /// Access to the hwinfo APIs from Rust.
@@ -139,18 +134,21 @@ impl<R: Runtime> Hwinfo<R> {
             return Err(Error::UnsafeScanDisabled);
         }
 
-        let sections = options
+        let wants_display = options
             .sections
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| Section::ALL.to_vec());
+            .as_ref()
+            .is_none_or(|s| s.is_empty() || s.contains(&Section::Display));
 
         // Probing hardware means blocking syscalls, COM round-trips and reads
         // from `/sys`; none of that belongs on an async worker.
-        let monitors = self.monitors(&sections);
-        let (mode, detail) = (options.mode, options.detail);
+        let monitors = if wants_display {
+            self.monitors()
+        } else {
+            Vec::new()
+        };
 
         tauri::async_runtime::spawn_blocking(move || {
-            scan::run(Ctx::new(mode, detail).with_monitors(monitors), &sections)
+            hwinfo_core::scan_with_monitors(options, monitors)
         })
         .await
         .map_err(|e| Error::ScanFailed(e.to_string()))
@@ -160,11 +158,7 @@ impl<R: Runtime> Hwinfo<R> {
     ///
     /// Not desktop-only: on Android and iOS the runtime reports the device
     /// screen, and it is the only source of display data there.
-    fn monitors(&self, sections: &[Section]) -> Vec<MonitorHint> {
-        if !sections.contains(&Section::Display) {
-            return Vec::new();
-        }
-
+    fn monitors(&self) -> Vec<MonitorHint> {
         let primary = self.app.primary_monitor().ok().flatten();
         self.app
             .available_monitors()
@@ -174,15 +168,13 @@ impl<R: Runtime> Hwinfo<R> {
                 let is_primary = primary
                     .as_ref()
                     .is_some_and(|p| p.name() == m.name() && p.position() == m.position());
-                MonitorHint {
-                    name: m.name().cloned(),
-                    width: m.size().width,
-                    height: m.size().height,
-                    position_x: m.position().x,
-                    position_y: m.position().y,
-                    scale_factor: m.scale_factor(),
-                    is_primary,
-                }
+                let mut hint = MonitorHint::new(m.size().width, m.size().height);
+                hint.name = m.name().cloned();
+                hint.position_x = m.position().x;
+                hint.position_y = m.position().y;
+                hint.scale_factor = m.scale_factor();
+                hint.is_primary = is_primary;
+                hint
             })
             .collect()
     }

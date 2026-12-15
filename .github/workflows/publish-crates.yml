@@ -1,4 +1,5 @@
-# Publish this package to crates.io.
+# Publish the workspace crates to crates.io: hwinfo-core, then
+# tauri-plugin-hwinfo.
 #
 # Fires automatically on a v*.*.* tag, or manually to retry a failed publish.
 # Manual runs must state the version they expect to publish; the job refuses
@@ -10,7 +11,7 @@
 # GitHub-issued identity token for a crates.io token that lives only for this
 # run and is revoked when the job ends. crates.io trusts exactly this file -
 # nikolchaa/tauri-plugin-hwinfo, workflow `publish-crates.yml` - so renaming it
-# breaks publishing until the crate's trusted publisher is updated to match.
+# breaks publishing until each crate's trusted publisher is updated to match.
 
 name: Publish (crates.io)
 
@@ -68,15 +69,19 @@ jobs:
 
       # On a tag push the expected version is the tag itself; manual runs
       # must supply one, and either way the source has to agree.
+      # The engine and the plugin are released in lockstep, so both manifests
+      # have to agree with the tag.
       - name: Verify version matches the requested release
         run: |
           want="${{ inputs.version || github.ref_name }}"
           want="${want#v}"
-          have="$(grep -m1 '^version' Cargo.toml | sed 's/.*"\(.*\)".*/\1/')"
-          if [ "$want" != "$have" ]; then
-            echo "::error::requested $want but Cargo.toml says $have"
-            exit 1
-          fi
+          for manifest in Cargo.toml crates/hwinfo-core/Cargo.toml; do
+            have="$(grep -m1 '^version' "$manifest" | sed 's/.*"\(.*\)".*/\1/')"
+            if [ "$want" != "$have" ]; then
+              echo "::error::requested $want but $manifest says $have"
+              exit 1
+            fi
+          done
 
       # Last step before publishing, so the short-lived token exists for as
       # little time as possible.
@@ -84,7 +89,10 @@ jobs:
         id: auth
         uses: rust-lang/crates-io-auth-action@v1
 
+      # Publishes both workspace crates, hwinfo-core first: the plugin's
+      # manifest pins the engine version that has to exist by then. Each
+      # crate needs this workflow registered as its trusted publisher.
       - name: Publish to crates.io
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
-        run: cargo publish
+        run: cargo publish --workspace

@@ -6,7 +6,7 @@
 //! cargo run --example dump -- full unsafe        # everything, identifiers included
 //! ```
 
-use tauri_plugin_hwinfo::{DetailLevel, ScanMode, ScanOptions};
+use hwinfo_core::{DetailLevel, ScanMode, ScanOptions};
 
 fn main() {
     let mut options = ScanOptions::default();
@@ -26,6 +26,6 @@ fn main() {
         }
     }
 
-    let info = tauri_plugin_hwinfo::scan_blocking(options);
+    let info = hwinfo_core::scan_blocking(options);
     println!("{}", serde_json::to_string_pretty(&info).unwrap());
 }

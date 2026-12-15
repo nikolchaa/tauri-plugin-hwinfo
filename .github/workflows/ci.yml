@@ -90,7 +90,7 @@ jobs:
         run: cargo clippy --lib --no-default-features -- -D warnings
 
       # Includes tests/contract.rs, which pins the fully populated fixtures in
-      # tests/contract/ to src/models.rs. lavapipe and PoCL, installed above,
+      # tests/contract/ to crates/hwinfo-core/src/models.rs. lavapipe and PoCL, installed above,
       # give the runner real Vulkan and OpenCL devices to detect.
       - name: Tests
         env:

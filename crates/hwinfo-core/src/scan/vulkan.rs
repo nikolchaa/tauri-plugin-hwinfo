@@ -91,7 +91,7 @@ unsafe fn enumerate() -> Result<Vec<VulkanDevice>, String> {
         flags |= vk::InstanceCreateFlags::ENUMERATE_PORTABILITY_KHR;
     }
 
-    let app_name = c"tauri-plugin-hwinfo";
+    let app_name = c"hwinfo-core";
     let app_info = vk::ApplicationInfo::default()
         .application_name(app_name)
         .engine_name(app_name)

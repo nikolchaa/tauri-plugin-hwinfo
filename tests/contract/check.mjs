@@ -3,7 +3,7 @@
 //
 //   node tests/contract/check.mjs [scan.json ...]
 //
-// `cargo test --test contract` pins the same fixtures to src/models.rs, so the
+// `cargo test --test contract` pins the same fixtures to crates/hwinfo-core/src/models.rs, so the
 // two checks together hold the TypeScript types to the serde output.
 //
 // Each JSON file is pasted into a generated .ts file as an object literal with
@@ -80,7 +80,7 @@ if (diagnostics.length > 0) {
     }),
   );
   console.error(
-    "guest-js/index.ts no longer matches the serde output of src/models.rs.",
+    "guest-js/index.ts no longer matches the serde output of crates/hwinfo-core/src/models.rs.",
   );
   process.exit(1);
 }

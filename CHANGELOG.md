@@ -5,6 +5,20 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- `hwinfo-core`, the detection engine as a crate of its own, for programs
+  with no Tauri in them. It has none of Tauri's dependency tree (27 crates
+  against the plugin's 243 on Linux), so it builds in seconds and needs no
+  GTK or WebKit headers. `scan_blocking` and every model type now live there, and
+  the plugin re-exports them unchanged: existing imports keep working. Window
+  systems other than Tauri's can pass their monitors in through
+  `scan_with_monitors` and `MonitorHint`. The two crates are released in
+  lockstep, each plugin release pinned to the engine release it was tested
+  with.
+
 ## [1.0.0]
 
 The first stable release, and the one `cargo add tauri-plugin-hwinfo` and

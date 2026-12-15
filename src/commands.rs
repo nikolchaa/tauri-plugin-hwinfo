@@ -7,8 +7,8 @@
 
 use tauri::{command, AppHandle, Runtime};
 
-use crate::models::*;
 use crate::{Error, HwinfoExt, Result};
+use hwinfo_core::*;
 
 #[command]
 pub(crate) async fn get_system_info<R: Runtime>(
