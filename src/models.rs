@@ -292,8 +292,10 @@ pub enum GpuKind {
     Virtual,
     /// A software rasteriser presenting itself as a GPU (llvmpipe, WARP).
     Cpu,
-    /// Not established — most often because the scan ran below
-    /// [`DetailLevel::Capabilities`], where Vulkan is not probed.
+    /// Not established. Below [`DetailLevel::Capabilities`] Vulkan is not
+    /// probed, and only some platforms can tell from cheaper sources (on
+    /// Linux: Intel's reserved address, the `amdgpu` sysfs files and the
+    /// proprietary NVIDIA driver).
     #[default]
     Unknown,
 }
@@ -732,7 +734,8 @@ pub struct Bios {
     /// `"UEFI"` or `"Legacy"`.
     pub mode: Option<String>,
     /// Whether Secure Boot is enabled. `null` on legacy-BIOS machines, where
-    /// the concept does not exist.
+    /// the concept does not exist. Linux outside x86 answers only at
+    /// [`DetailLevel::Full`]: there the only source is a firmware call.
     pub secure_boot_enabled: Option<bool>,
     /// SMBIOS specification version, e.g. `"3.4"`.
     pub smbios_version: Option<String>,

@@ -80,7 +80,7 @@ One entry per adapter, including integrated and software ones.
 | Field | Type | Detail | Mode | Win | Linux | macOS | Notes |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `manufacturer` / `model` | `string` | — | | ✅ | ⚠️ | ✅ | Linux needs `pci.ids` or Vulkan for a name. |
-| `kind` | `GpuKind` | ⚠️ | | ✅ | ✅ | ✅ | `discrete`/`integrated`/`virtual`/`cpu`/`unknown`. Accurate only at `capabilities`+, where Vulkan corrects the heap-size guess. |
+| `kind` | `GpuKind` | ⚠️ | | ✅ | ✅ | ✅ | `discrete`/`integrated`/`virtual`/`cpu`/`unknown`. Settled at `capabilities`+, where Vulkan asks the driver. Below that, Linux answers from sysfs where the kernel says (Intel's `00:02.0`, `amdgpu`'s `board_info` / `in1_input`, the proprietary NVIDIA driver, hypervisor vendors) and `unknown` otherwise; Windows guesses from DXGI's dedicated memory. |
 | `vendorId` / `vendorIdHex` | `number?` / `string?` | — | | ✅ | ✅ | ⚠️ | |
 | `deviceId` / `deviceIdHex` | `number?` / `string?` | — | | ✅ | ✅ | ⚠️ | |
 | `subsystemId` / `revision` | `string?` / `number?` | — | | ✅ | ✅ | ⚠️ | |
@@ -206,7 +206,7 @@ Linux reads `/sys/block`; Windows merges two WMI classes.
 | --- | --- | --- | --- | --- | --- | --- |
 | `name` | `string?` | | ✅ | ✅ | ⚠️ | `"\\\\.\\DISPLAY1"`, `"eDP-1"`. |
 | `manufacturer` / `model` | `string?` | | ✅ | ✅ | ⚠️ | Decoded from EDID. |
-| `resolution` | `Resolution` | | ✅ | ✅ | ✅ | Current mode. |
+| `resolution` | `Resolution` | | ✅ | ✅ | ✅ | Current mode. Linux reads it, and the exact refresh rate, from the DRM mode ioctls on `/dev/dri`, which need a local seat session or the `video` group. |
 | `nativeResolution` | `Resolution?` | | ✅ | ✅ | ✅ | Only when it differs. |
 | `scaleFactor` | `number` | | ✅ | ✅ | ✅ | From the Tauri runtime. |
 | `positionX` / `positionY` | `number` | | ✅ | ✅ | ✅ | |
@@ -247,7 +247,7 @@ Empty on a desktop. Requires the `battery` cargo feature.
 | `bios.vendor` / `.version` | `string?` | | ✅ | ✅ | ✅ | |
 | `bios.releaseDate` | `string?` | | ✅ | ✅ | ❌ | |
 | `bios.mode` | `string?` | | ✅ | ✅ | ✅ | `"UEFI"` or `"Legacy"`. |
-| `bios.secureBootEnabled` | `boolean?` | | ✅ | ⚠️ | ❌ | Linux: efivars, usually root. |
+| `bios.secureBootEnabled` | `boolean?` | | ✅ | ⚠️ | ❌ | Linux x86: the kernel's boot record, at every level. Elsewhere the `SecureBoot` EFI variable, at `full` only: reading it is a firmware call that can stall for a second. |
 | `bios.smbiosVersion` | `string?` | | ✅ | ❌ | ❌ | |
 | `chassis.manufacturer` / `.kind` / `.version` | `string?` | | ✅ | ✅ | ⚠️ | `"Desktop"`, `"Notebook"`. |
 | `chassis.serial` | `string?` | `unsafe` | ✅ | ⚠️ | ❌ | |

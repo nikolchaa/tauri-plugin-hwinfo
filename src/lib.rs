@@ -93,12 +93,13 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
 
 /// Run a scan without a Tauri application.
 ///
-/// Useful for CLI tools, build scripts and tests. The display section comes
-/// back empty because monitor enumeration needs a windowing runtime; every
-/// other section is identical to what the plugin returns.
+/// Useful for CLI tools, build scripts and tests. Every section is what the
+/// plugin returns, except that `display` comes from the platform backend
+/// alone: with no window system connection `scaleFactor` reads `1.0`, and on
+/// Linux `positionX` / `positionY` read `0` and `isPrimary` reads `false`.
 ///
-/// This blocks the calling thread for the duration of the scan, which includes
-/// a short sampling interval when the CPU section is requested.
+/// This blocks the calling thread for the duration of the scan, which at
+/// [`DetailLevel::Full`] includes a CPU load sampling interval.
 ///
 /// The [`Builder::allow_unsafe_scan`] gate does not apply here - it exists to
 /// stop a *frontend* from requesting identifiers, and Rust callers are already

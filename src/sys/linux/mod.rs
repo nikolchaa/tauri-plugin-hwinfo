@@ -18,6 +18,7 @@ use crate::scan::gpu::blank_gpu;
 use crate::scan::{clean, to_mb, Ctx};
 
 mod dmi;
+mod drm;
 mod edid;
 
 const DMI: &str = "/sys/class/dmi/id";
@@ -301,6 +302,12 @@ fn drm_gpus(ctx: &mut Ctx) -> Vec<Gpu> {
                 .as_deref()
                 .and_then(|name| read_trimmed(format!("/sys/module/{name}/version")))
                 .and_then(clean);
+            gpu.kind = gpu_kind(
+                vendor_id,
+                gpu.pci_bus.as_deref(),
+                driver.as_deref(),
+                &device,
+            );
 
             Some(gpu)
         })
@@ -417,9 +424,12 @@ fn pci_class_gpus(known: &std::collections::HashSet<String>) -> Vec<Gpu> {
             // Only a bound driver publishes version files; an unbound adapter
             // reports identifiers and nothing else, which still beats being
             // invisible.
-            gpu.driver_version = uevent_value(&path.join("uevent"), "DRIVER")
+            let driver = uevent_value(&path.join("uevent"), "DRIVER");
+            gpu.driver_version = driver
+                .as_deref()
                 .and_then(|name| read_trimmed(format!("/sys/module/{name}/version")))
                 .and_then(clean);
+            gpu.kind = gpu_kind(vendor_id, gpu.pci_bus.as_deref(), driver.as_deref(), &path);
 
             Some(gpu)
         })
@@ -427,6 +437,82 @@ fn pci_class_gpus(known: &std::collections::HashSet<String>) -> Vec<Gpu> {
 
     gpus.sort_by(|a, b| a.pci_bus.cmp(&b.pci_bus));
     gpus
+}
+
+/// What class of adapter this is, from sysfs alone.
+///
+/// Opening the adapter's DRM node would answer more, but it also wakes a
+/// runtime-suspended discrete GPU, so this goes by what the kernel publishes
+/// and answers `Unknown` rather than guess. Vulkan, probed from
+/// `capabilities` up, asks the driver directly and overrides this.
+fn gpu_kind(vendor_id: u32, pci_bus: Option<&str>, driver: Option<&str>, device: &Path) -> GpuKind {
+    let has = |name: &str| device.join(name).exists();
+    let first_hwmon = || {
+        std::fs::read_dir(device.join("hwmon"))
+            .ok()?
+            .flatten()
+            .map(|entry| entry.path())
+            .find(|path| {
+                path.file_name()
+                    .is_some_and(|n| n.to_string_lossy().starts_with("hwmon"))
+            })
+    };
+    classify_gpu(
+        vendor_id,
+        pci_bus,
+        driver,
+        has("board_info"),
+        first_hwmon().is_some_and(|hwmon| hwmon.join("in1_input").exists()),
+    )
+}
+
+/// The decision behind [`gpu_kind`], separated from the filesystem.
+///
+/// - Hypervisor vendors present virtual adapters.
+/// - Intel reserves `0000:00:02.0` for its integrated graphics; Arc and the
+///   other discrete parts sit behind a root port.
+/// - `amdgpu` hides `board_info` on APUs and only on APUs
+///   (`amdgpu_board_attrs_is_visible`), and publishes the northbridge voltage
+///   `in1_input` on APUs only (`hwmon_attributes_visible`). Kernels that
+///   predate `board_info` and APUs without that sensor stay `Unknown`.
+/// - Every adapter the proprietary `nvidia` driver supports is discrete.
+///   Under `nouveau`, old chipset-integrated GeForces are possible, so it
+///   stays `Unknown`.
+fn classify_gpu(
+    vendor_id: u32,
+    pci_bus: Option<&str>,
+    driver: Option<&str>,
+    amd_board_info: bool,
+    amd_northbridge_voltage: bool,
+) -> GpuKind {
+    const VIRTUAL_VENDORS: [u32; 6] = [
+        0x1AF4, // virtio
+        0x1B36, // Red Hat (QXL)
+        0x1234, // QEMU standard VGA
+        0x15AD, // VMware
+        0x80EE, // VirtualBox
+        0x1414, // Microsoft Hyper-V
+    ];
+
+    match vendor_id {
+        v if VIRTUAL_VENDORS.contains(&v) => GpuKind::Virtual,
+        0x8086 => match pci_bus {
+            Some(bus) if bus.eq_ignore_ascii_case("0000:00:02.0") => GpuKind::Integrated,
+            Some(_) => GpuKind::Discrete,
+            None => GpuKind::Unknown,
+        },
+        0x1002 if driver == Some("amdgpu") => {
+            if amd_board_info {
+                GpuKind::Discrete
+            } else if amd_northbridge_voltage {
+                GpuKind::Integrated
+            } else {
+                GpuKind::Unknown
+            }
+        }
+        0x10DE if driver == Some("nvidia") => GpuKind::Discrete,
+        _ => GpuKind::Unknown,
+    }
 }
 
 /// Read a sysfs file holding `0x1002`.
@@ -898,7 +984,8 @@ pub fn displays(ctx: &mut Ctx) -> Vec<DisplayNative> {
         .collect();
     connectors.sort_by_key(|e| e.file_name());
 
-    connectors
+    let mut unread_modes = 0;
+    let displays: Vec<DisplayNative> = connectors
         .into_iter()
         .filter_map(|entry| {
             let path = entry.path();
@@ -907,12 +994,12 @@ pub fn displays(ctx: &mut Ctx) -> Vec<DisplayNative> {
             }
 
             let raw_name = entry.file_name().to_string_lossy().into_owned();
-            // `card1-eDP-1` → `eDP-1`, which is how the compositor and Tauri
-            // name the same output.
-            let connector = raw_name
-                .split_once('-')
-                .map(|(_, rest)| rest.to_string())
-                .unwrap_or(raw_name);
+            // `card1-eDP-1` → `card1` + `eDP-1`, the second being how the
+            // compositor and Tauri name the same output.
+            let (card, connector) = match raw_name.split_once('-') {
+                Some((card, rest)) => (Some(card.to_string()), rest.to_string()),
+                None => (None, raw_name),
+            };
 
             let mut display = DisplayNative {
                 is_internal: Some(
@@ -936,9 +1023,40 @@ pub fn displays(ctx: &mut Ctx) -> Vec<DisplayNative> {
                 edid::apply(&bytes, &mut display);
             }
 
+            // The mode in use is only known to the CRTC driving the output.
+            // Ask only for outputs that are lit: their adapter is awake, and
+            // a connected-but-disabled output has no CRTC to ask.
+            let lit = read_trimmed(path.join("enabled")).as_deref() == Some("enabled");
+            if lit {
+                // Older kernels do not publish `connector_id` in sysfs; their
+                // outputs are counted as unread.
+                let connector_id =
+                    read_trimmed(path.join("connector_id")).and_then(|v| v.parse::<u32>().ok());
+                let mode = card.zip(connector_id).and_then(|(card, id)| {
+                    drm::current_mode(&Path::new("/dev/dri").join(card), id)
+                });
+                match mode {
+                    Some(mode) => {
+                        display.width = Some(mode.width);
+                        display.height = Some(mode.height);
+                        display.refresh_rate_hz = mode.refresh_rate_hz;
+                    }
+                    None => unread_modes += 1,
+                }
+            }
+
             Some(display)
         })
-        .collect()
+        .collect();
+
+    if unread_modes > 0 {
+        ctx.warn(format!(
+            "display: the current mode of {unread_modes} output(s) could not be read from \
+             /dev/dri; resolution and refresh rate need a local seat session or the video group"
+        ));
+    }
+
+    displays
 }
 
 /// `"2560x1440"` → `(2560, 1440)`.
@@ -978,7 +1096,7 @@ pub fn board(ctx: &mut Ctx) -> Board {
             } else {
                 "Legacy".into()
             }),
-            secure_boot_enabled: secure_boot(),
+            secure_boot_enabled: secure_boot(ctx),
             // `/sys/class/dmi/id` exposes the BIOS release, not the SMBIOS
             // specification version; the latter needs the raw entry point,
             // which is root-only.
@@ -1016,10 +1134,56 @@ fn parse_us_date(raw: &str) -> Option<String> {
 
 /// The EFI `SecureBoot` variable: a four-byte attribute header then one byte of
 /// value.
-fn secure_boot() -> Option<bool> {
+/// Whether UEFI Secure Boot is on.
+///
+/// The `SecureBoot` EFI variable is the obvious source, but efivarfs does not
+/// cache variable contents: every read is a UEFI runtime-services call, and
+/// on some firmware one in a few dozen of those stalls for about a second. On
+/// x86 the kernel's EFI stub already asked the firmware at boot and recorded
+/// the answer in `boot_params`, which is world-readable and free to read. The
+/// variable itself is only consulted at `full`, where the scan has already
+/// accepted slow probes.
+fn secure_boot(ctx: &Ctx) -> Option<bool> {
+    if let Some(enabled) = secure_boot_from_boot_params() {
+        return Some(enabled);
+    }
+    if !ctx.wants(DetailLevel::Full) {
+        return None;
+    }
     const VAR: &str = "/sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c";
     let bytes = std::fs::read(VAR).ok()?;
     bytes.get(4).map(|&v| v == 1)
+}
+
+/// `boot_params.secure_boot` (offset `0x1ec`, `arch/x86/include/uapi/asm/bootparam.h`).
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+fn secure_boot_from_boot_params() -> Option<bool> {
+    use std::io::{Read, Seek, SeekFrom};
+
+    let mut file = std::fs::File::open("/sys/kernel/boot_params/data").ok()?;
+    file.seek(SeekFrom::Start(0x1ec)).ok()?;
+    let mut byte = [0u8; 1];
+    file.read_exact(&mut byte).ok()?;
+    secure_boot_mode(byte[0])
+}
+
+#[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
+fn secure_boot_from_boot_params() -> Option<bool> {
+    None
+}
+
+/// `enum efi_secureboot_mode` from `include/linux/efi.h`. `unset` (booted
+/// without the EFI stub, or legacy BIOS) and `unknown` say nothing.
+#[cfg_attr(
+    not(any(target_arch = "x86", target_arch = "x86_64")),
+    allow(dead_code)
+)]
+fn secure_boot_mode(raw: u8) -> Option<bool> {
+    match raw {
+        2 => Some(false),
+        3 => Some(true),
+        _ => None,
+    }
 }
 
 /// SMBIOS 7.4.1 chassis type codes, as exposed by `/sys/class/dmi/id`.
@@ -1189,7 +1353,63 @@ fn container() -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests {
-    use super::{hip_version_from_filename, hip_version_to_rocm, parse_u64_any, pci_address};
+    use super::{
+        classify_gpu, hip_version_from_filename, hip_version_to_rocm, parse_u64_any, pci_address,
+        secure_boot_mode,
+    };
+    use crate::models::GpuKind;
+
+    #[test]
+    fn gpu_kind_follows_what_sysfs_publishes() {
+        // RX 6950 XT: amdgpu publishes `board_info` for discrete boards.
+        let rx = classify_gpu(0x1002, Some("0000:09:00.0"), Some("amdgpu"), true, false);
+        assert_eq!(rx, GpuKind::Discrete);
+        // An APU: no `board_info`, northbridge voltage present.
+        let apu = classify_gpu(0x1002, Some("0000:05:00.0"), Some("amdgpu"), false, true);
+        assert_eq!(apu, GpuKind::Integrated);
+        // Neither signal (an older kernel, or an APU with no vddnb): no guess.
+        let bare = classify_gpu(0x1002, Some("0000:03:00.0"), Some("amdgpu"), false, false);
+        assert_eq!(bare, GpuKind::Unknown);
+        // Radeon cards under the old `radeon` driver publish neither file.
+        let radeon = classify_gpu(0x1002, Some("0000:01:00.0"), Some("radeon"), false, false);
+        assert_eq!(radeon, GpuKind::Unknown);
+
+        let igpu = classify_gpu(0x8086, Some("0000:00:02.0"), Some("i915"), false, false);
+        assert_eq!(igpu, GpuKind::Integrated);
+        let arc = classify_gpu(0x8086, Some("0000:03:00.0"), Some("xe"), false, false);
+        assert_eq!(arc, GpuKind::Discrete);
+
+        let nvidia = classify_gpu(0x10DE, Some("0000:01:00.0"), Some("nvidia"), false, false);
+        assert_eq!(nvidia, GpuKind::Discrete);
+        let nouveau = classify_gpu(0x10DE, Some("0000:01:00.0"), Some("nouveau"), false, false);
+        assert_eq!(nouveau, GpuKind::Unknown);
+
+        let virtio = classify_gpu(
+            0x1AF4,
+            Some("0000:00:01.0"),
+            Some("virtio-pci"),
+            false,
+            false,
+        );
+        assert_eq!(virtio, GpuKind::Virtual);
+        // Unbound adapters still get the vendor and address rules.
+        assert_eq!(
+            classify_gpu(0x15AD, None, None, false, false),
+            GpuKind::Virtual
+        );
+    }
+
+    #[test]
+    fn secure_boot_mode_reads_only_a_definite_answer() {
+        assert_eq!(secure_boot_mode(3), Some(true));
+        assert_eq!(secure_boot_mode(2), Some(false));
+        assert_eq!(secure_boot_mode(1), None, "unknown");
+        assert_eq!(
+            secure_boot_mode(0),
+            None,
+            "unset: no EFI stub, or legacy BIOS"
+        );
+    }
 
     #[test]
     fn hip_runtime_versions_come_from_the_soname() {

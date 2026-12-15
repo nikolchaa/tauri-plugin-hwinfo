@@ -291,7 +291,9 @@ let info = app.hwinfo().scan(ScanOptions {
 ```
 
 There is also a Tauri-free entry point for CLI tools and tests. It returns
-everything except displays, which need a windowing runtime:
+everything the plugin does, except the display fields only a window system
+knows: `scaleFactor` reads `1.0`, and on Linux the position and primary flag
+are unset:
 
 ```rust
 let info = tauri_plugin_hwinfo::scan_blocking(ScanOptions::default());
@@ -327,7 +329,12 @@ cargo run --example dump -- full unsafe
   multiarch dirs), and CUDA survives a missing `nvidia-smi` by detecting
   `libcuda.so` directly, including under WSL2. The SMBIOS tables are mode
   `0400`, so DMI serials and the per-DIMM inventory still need root - and say
-  so in `scan.warnings`.
+  so in `scan.warnings`. Each display's current mode and exact refresh rate
+  come from the kernel's read-only DRM mode ioctls, asked only of outputs that
+  are lit, so a sleeping GPU stays asleep. The GPU class is read from what
+  sysfs publishes, and Secure Boot from the kernel's x86 boot record: the
+  `SecureBoot` EFI variable is a firmware call that can stall for a second, so
+  it is only read at `full`.
 - **macOS** - `sysctlbyname` for the CPU, Core Graphics for displays, `hw.model`
   for the machine identity: the sections that run at every detail level spawn
   nothing. `system_profiler` remains only for `full`-tier inventory that has no

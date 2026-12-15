@@ -9,6 +9,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A Linux scan could stall for up to a second at any detail level. The board
+  section read the `SecureBoot` EFI variable, and efivarfs answers every read
+  with a UEFI runtime-services call; on an AMI desktop board one read in about
+  sixty took a full second. On x86 the state now comes from the record the
+  kernel's EFI stub kept at boot (`/sys/kernel/boot_params`), which costs
+  nothing. The EFI variable is read only at `full`, and only where no boot
+  record exists.
+- Display `resolution` was `0×0` from `scan_blocking` on Linux, and the
+  refresh rate was `null` on Linux even inside a Tauri app. sysfs lists the
+  modes a connector supports, not the one in use. The current mode and its
+  exact refresh rate (`59.94`, not `60`) now come from the kernel's read-only
+  DRM mode ioctls. Only lit outputs are asked, so a runtime-suspended GPU is
+  never woken. A warning says when `/dev/dri` is not accessible, as over SSH
+  without the `video` group.
+- `gpu.kind` was `unknown` for every Linux adapter below `capabilities`. It is
+  now set from what sysfs publishes: Intel's reserved `0000:00:02.0` address,
+  `amdgpu`'s `board_info` (discrete only) and `in1_input` (APUs only), the
+  proprietary NVIDIA driver, and hypervisor vendor IDs. Where none of these
+  settles it, the answer stays `unknown` rather than a guess.
 - `rust-version` claimed 1.82, but `sysinfo` 0.39 requires Rust 1.95, so older
   toolchains failed inside the dependency instead of with a clear MSRV error.
   The declared minimum is now 1.95.
