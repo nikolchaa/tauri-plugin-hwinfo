@@ -10,6 +10,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// [`ScanMeta::warnings`](crate::ScanMeta::warnings), so a partial answer is
 /// always preferred to none.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum Error {
     /// A filesystem or process error while reading a platform data source.
     #[error(transparent)]

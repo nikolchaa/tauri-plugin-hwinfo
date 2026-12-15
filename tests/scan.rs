@@ -6,19 +6,20 @@
 use tauri_plugin_hwinfo::{DetailLevel, ScanMode, ScanOptions, Section, SystemInfo};
 
 fn scan(mode: ScanMode, sections: Option<Vec<Section>>) -> SystemInfo {
-    tauri_plugin_hwinfo::scan_blocking(ScanOptions {
-        mode,
-        detail: DetailLevel::Full,
-        sections,
+    let options = ScanOptions::new().mode(mode).detail(DetailLevel::Full);
+    tauri_plugin_hwinfo::scan_blocking(match sections {
+        Some(sections) => options.sections(sections),
+        None => options,
     })
 }
 
 fn scan_at(detail: DetailLevel, sections: &[Section]) -> SystemInfo {
-    tauri_plugin_hwinfo::scan_blocking(ScanOptions {
-        mode: ScanMode::Safe,
-        detail,
-        sections: Some(sections.to_vec()),
-    })
+    tauri_plugin_hwinfo::scan_blocking(
+        ScanOptions::new()
+            .mode(ScanMode::Safe)
+            .detail(detail)
+            .sections(sections.iter().copied()),
+    )
 }
 
 #[test]

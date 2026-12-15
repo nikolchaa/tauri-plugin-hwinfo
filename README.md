@@ -283,11 +283,15 @@ Sections you did not ask for are `null`.
 ```rust
 use tauri_plugin_hwinfo::{DetailLevel, HwinfoExt, ScanMode, ScanOptions, Section};
 
-let info = app.hwinfo().scan(ScanOptions {
-    mode: ScanMode::Safe,
-    detail: DetailLevel::Capabilities,
-    sections: Some(vec![Section::Cpu, Section::Gpu]),
-}).await?;
+let info = app
+    .hwinfo()
+    .scan(
+        ScanOptions::new()
+            .mode(ScanMode::Safe)
+            .detail(DetailLevel::Capabilities)
+            .sections([Section::Cpu, Section::Gpu]),
+    )
+    .await?;
 ```
 
 There is also a Tauri-free entry point for CLI tools and tests. It returns

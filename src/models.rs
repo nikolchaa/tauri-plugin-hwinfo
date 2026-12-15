@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 /// together form a stable device fingerprint.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[non_exhaustive]
 pub enum ScanMode {
     /// No per-unit identifiers. The default.
     #[default]
@@ -55,6 +56,7 @@ impl ScanMode {
 /// rather than matching every level.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[non_exhaustive]
 pub enum DetailLevel {
     /// Whatever can be read essentially for free: `CPUID`, the registry and
     /// `/sys`, firmware tables, and process-wide totals. No helper processes,
@@ -72,6 +74,7 @@ pub enum DetailLevel {
 /// A selectable part of [`SystemInfo`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[non_exhaustive]
 pub enum Section {
     /// Processor packages.
     Cpu,
@@ -111,6 +114,7 @@ impl Section {
 /// Options accepted by every command.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
+#[non_exhaustive]
 pub struct ScanOptions {
     /// How deep into *identity* the scan may reach. Defaults to
     /// [`ScanMode::Safe`].
@@ -123,9 +127,39 @@ pub struct ScanOptions {
     pub sections: Option<Vec<Section>>,
 }
 
+impl ScanOptions {
+    /// Safe mode, summary detail, every section: the same as
+    /// [`ScanOptions::default`].
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// How deep into *identity* the scan may reach.
+    #[must_use]
+    pub fn mode(mut self, mode: ScanMode) -> Self {
+        self.mode = mode;
+        self
+    }
+
+    /// How much *effort* the scan may spend.
+    #[must_use]
+    pub fn detail(mut self, detail: DetailLevel) -> Self {
+        self.detail = detail;
+        self
+    }
+
+    /// Collect only these sections.
+    #[must_use]
+    pub fn sections(mut self, sections: impl IntoIterator<Item = Section>) -> Self {
+        self.sections = Some(sections.into_iter().collect());
+        self
+    }
+}
+
 /// Provenance for a scan: what ran, how long it took, and what it could not read.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[non_exhaustive]
 pub struct ScanMeta {
     /// Contract version of this payload. Tracks the crate's major version, so
     /// it changes only when the shape does. `1` for this release.
@@ -152,6 +186,7 @@ pub struct ScanMeta {
 /// Sections that were not requested are `null`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[non_exhaustive]
 pub struct SystemInfo {
     /// What ran, how long it took, and what it could not read.
     pub scan: ScanMeta,
@@ -182,6 +217,7 @@ pub struct SystemInfo {
 /// One physical processor package.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[non_exhaustive]
 pub struct Cpu {
     /// CPUID vendor string, e.g. `"AuthenticAMD"`.
     pub manufacturer: String,
@@ -253,6 +289,7 @@ pub struct Cpu {
 /// and reported once.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[non_exhaustive]
 pub struct CpuCache {
     /// Level 1 data cache.
     pub l1d_kb: Option<u32>,
@@ -267,6 +304,7 @@ pub struct CpuCache {
 /// One logical processor (hardware thread).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[non_exhaustive]
 pub struct CpuCore {
     /// Platform label for this logical processor, e.g. `"cpu0"`.
     pub id: String,
@@ -283,6 +321,7 @@ pub struct CpuCore {
 /// What class of device an adapter is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[non_exhaustive]
 pub enum GpuKind {
     /// A separate card or module with its own memory.
     Discrete,
@@ -303,6 +342,7 @@ pub enum GpuKind {
 /// One display adapter.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[non_exhaustive]
 pub struct Gpu {
     /// e.g. `"Advanced Micro Devices, Inc."`.
     pub manufacturer: String,
@@ -348,6 +388,7 @@ pub struct Gpu {
 /// [`ScanMeta::detail`] before treating a `false` as an answer.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[non_exhaustive]
 pub struct GpuApiSupport {
     /// Whether a Vulkan device backed by this adapter was found.
     pub vulkan: bool,
@@ -394,6 +435,7 @@ pub struct GpuApiSupport {
 /// A display mode: pixel dimensions and, where known, refresh rate.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[non_exhaustive]
 pub struct Resolution {
     /// Width in pixels.
     pub width: u32,
@@ -410,6 +452,7 @@ pub struct Resolution {
 /// System memory totals and, at [`DetailLevel::Full`], the physical modules.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[non_exhaustive]
 pub struct Memory {
     /// Total physical memory installed.
     pub total_mb: u64,
@@ -439,6 +482,7 @@ pub struct Memory {
 /// One physical memory module.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[non_exhaustive]
 pub struct MemoryModule {
     /// Device locator, e.g. `"DIMM 0"`.
     pub slot: Option<String>,
@@ -481,6 +525,7 @@ pub struct MemoryModule {
 /// mapping between them is not reliably recoverable on every platform.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[non_exhaustive]
 pub struct Storage {
     /// Physical drives.
     ///
@@ -493,6 +538,7 @@ pub struct Storage {
 /// Whether a drive is rotational.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[non_exhaustive]
 pub enum DiskKind {
     /// A spinning disk.
     Hdd,
@@ -506,6 +552,7 @@ pub enum DiskKind {
 /// One physical drive.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[non_exhaustive]
 pub struct Disk {
     /// Device path or identifier, e.g. `"/dev/nvme0n1"`, `"\\\\.\\PHYSICALDRIVE0"`.
     pub device: String,
@@ -534,6 +581,7 @@ pub struct Disk {
 /// One mounted filesystem.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[non_exhaustive]
 pub struct Volume {
     /// e.g. `"C:\\"`, `"/"`, `"/home"`.
     pub mount_point: String,
@@ -560,6 +608,7 @@ pub struct Volume {
 /// One network interface.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[non_exhaustive]
 pub struct NetworkInterface {
     /// Interface name as the OS keys it, e.g. `"eth0"`, `"Wi-Fi"`.
     pub name: String,
@@ -600,6 +649,7 @@ pub struct NetworkInterface {
 /// One attached monitor.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[non_exhaustive]
 pub struct Display {
     /// Adapter-assigned name, e.g. `"\\\\.\\DISPLAY1"`, `"eDP-1"`.
     pub name: Option<String>,
@@ -642,6 +692,7 @@ pub struct Display {
 /// What a battery is currently doing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[non_exhaustive]
 pub enum BatteryState {
     /// Taking charge from an external supply.
     Charging,
@@ -659,6 +710,7 @@ pub enum BatteryState {
 /// One battery or power supply.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[non_exhaustive]
 pub struct Battery {
     /// Pack vendor.
     pub vendor: Option<String>,
@@ -702,6 +754,7 @@ pub struct Battery {
 /// Motherboard, firmware, chassis and whole-machine identity.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[non_exhaustive]
 pub struct Board {
     /// Board vendor, e.g. `"GIGABYTE"`.
     pub manufacturer: Option<String>,
@@ -724,6 +777,7 @@ pub struct Board {
 /// System firmware.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[non_exhaustive]
 pub struct Bios {
     /// Firmware vendor, e.g. `"American Megatrends Inc."`.
     pub vendor: Option<String>,
@@ -744,6 +798,7 @@ pub struct Bios {
 /// The enclosure the machine lives in.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[non_exhaustive]
 pub struct Chassis {
     /// Case vendor.
     pub manufacturer: Option<String>,
@@ -758,6 +813,7 @@ pub struct Chassis {
 /// Whole-machine identity as the vendor stamped it.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[non_exhaustive]
 pub struct SystemIdentity {
     /// System vendor, e.g. `"Dell Inc."`, `"Apple Inc."`.
     pub manufacturer: Option<String>,
@@ -782,6 +838,7 @@ pub struct SystemIdentity {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 /// Operating system and kernel.
+#[non_exhaustive]
 pub struct Os {
     /// e.g. `"Windows"`, `"Ubuntu"`, `"Darwin"`.
     pub name: String,
@@ -816,4 +873,54 @@ pub struct Os {
     pub machine_id: Option<String>,
     /// *Identifying.* The account the app is running as.
     pub user: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{json, Value};
+
+    /// Serialises every variant of an enum. The `match` has no wildcard arm,
+    /// so adding a variant stops this compiling until it is listed. It lives
+    /// here rather than in `tests/` because outside the crate
+    /// `#[non_exhaustive]` forces a wildcard arm, which would defeat it.
+    macro_rules! variants {
+        ($ty:ident: $($variant:ident),+ $(,)?) => {{
+            let _exhaustive = |value: $ty| match value {
+                $($ty::$variant)|+ => {}
+            };
+            json!([$($ty::$variant),+])
+        }};
+    }
+
+    #[test]
+    fn enum_fixture_lists_every_variant() {
+        let models = json!({
+            "ScanMode": variants!(ScanMode: Safe, Unsafe),
+            "DetailLevel": variants!(DetailLevel: Summary, Capabilities, Full),
+            "Section": variants!(
+                Section: Cpu, Gpu, Memory, Storage, Network, Display, Battery, Board, Os,
+            ),
+            "GpuKind": variants!(GpuKind: Discrete, Integrated, Virtual, Cpu, Unknown),
+            "DiskKind": variants!(DiskKind: Hdd, Ssd, Unknown),
+            "BatteryState": variants!(BatteryState: Charging, Discharging, Empty, Full, Unknown),
+        });
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/contract/enums.json");
+        let fixture: Value = serde_json::from_str(
+            &std::fs::read_to_string(path).expect("tests/contract/enums.json is readable"),
+        )
+        .expect("tests/contract/enums.json is JSON");
+        assert_eq!(fixture, models, "tests/contract/enums.json is out of date");
+    }
+
+    #[test]
+    fn builder_sets_every_option() {
+        let options = ScanOptions::new()
+            .mode(ScanMode::Unsafe)
+            .detail(DetailLevel::Full)
+            .sections([Section::Cpu, Section::Gpu]);
+        assert_eq!(options.mode, ScanMode::Unsafe);
+        assert_eq!(options.detail, DetailLevel::Full);
+        assert_eq!(options.sections, Some(vec![Section::Cpu, Section::Gpu]));
+    }
 }

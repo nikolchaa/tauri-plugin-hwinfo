@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- Every public model, enum and `Error` is now `#[non_exhaustive]`, so 1.x
+  releases can add fields, sections and variants (a new `GpuKind`, say)
+  without breaking callers. Rust code outside the crate can no longer build
+  these types with a struct literal or `match` them without a wildcard arm.
+  `ScanOptions` gains a builder for that reason:
+  `ScanOptions::new().detail(DetailLevel::Full).sections([Section::Cpu])`.
+  The JSON contract and the TypeScript API are unchanged.
+
 ### Fixed
 
 - A Linux scan could stall for up to a second at any detail level. The board

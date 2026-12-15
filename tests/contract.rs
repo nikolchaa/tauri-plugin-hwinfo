@@ -9,10 +9,8 @@
 use std::{fs, path::Path};
 
 use serde::{de::DeserializeOwned, Serialize};
-use serde_json::{json, Value};
-use tauri_plugin_hwinfo::{
-    BatteryState, DetailLevel, DiskKind, GpuKind, ScanMode, ScanOptions, Section, SystemInfo,
-};
+use serde_json::Value;
+use tauri_plugin_hwinfo::{ScanOptions, SystemInfo};
 
 fn fixture(name: &str) -> Value {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -113,28 +111,6 @@ fn fixtures_fill_every_field() {
     }
 }
 
-/// Serialises every variant of an enum. The `match` has no wildcard arm, so
-/// adding a variant stops this compiling until it is listed.
-macro_rules! variants {
-    ($ty:ident: $($variant:ident),+ $(,)?) => {{
-        let _exhaustive = |value: $ty| match value {
-            $($ty::$variant)|+ => {}
-        };
-        json!([$($ty::$variant),+])
-    }};
-}
-
-#[test]
-fn enum_fixture_lists_every_variant() {
-    let models = json!({
-        "ScanMode": variants!(ScanMode: Safe, Unsafe),
-        "DetailLevel": variants!(DetailLevel: Summary, Capabilities, Full),
-        "Section": variants!(
-            Section: Cpu, Gpu, Memory, Storage, Network, Display, Battery, Board, Os,
-        ),
-        "GpuKind": variants!(GpuKind: Discrete, Integrated, Virtual, Cpu, Unknown),
-        "DiskKind": variants!(DiskKind: Hdd, Ssd, Unknown),
-        "BatteryState": variants!(BatteryState: Charging, Discharging, Empty, Full, Unknown),
-    });
-    assert_no_diff("enums", &fixture("enums.json"), &models);
-}
+// Every enum variant is checked against `enums.json` by a unit test in
+// `src/models.rs`: outside the crate `#[non_exhaustive]` forbids the
+// wildcard-free `match` that check relies on.
