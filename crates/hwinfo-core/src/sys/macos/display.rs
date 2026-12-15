@@ -154,6 +154,7 @@ fn build(id: CGDirectDisplayID, main: CGDirectDisplayID) -> DisplayNative {
         width: Some(unsafe { CGDisplayPixelsWide(id) } as u32),
         height: Some(unsafe { CGDisplayPixelsHigh(id) } as u32),
         refresh_rate_hz,
+        scale_factor: None,
         native_width,
         native_height,
         position_x: Some(bounds.origin.x as i32),
