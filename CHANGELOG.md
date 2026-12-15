@@ -5,7 +5,11 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.1.0]
+
+The detection engine as a crate of its own, a way to group mounts that share
+one filesystem, faster Linux scans, AMD's own GPU names, and Android fixes
+found by running 1.0.0 on an emulator.
 
 ### Added
 
@@ -17,16 +21,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   the superblock device from `/proc/self/mountinfo`, because btrfs gives each
   subvolume its own `st_dev`; macOS and iOS use the device ID, Windows the
   volume serial number.
-
 - `hwinfo-core`, the detection engine as a crate of its own, for programs
   with no Tauri in them. It has none of Tauri's dependency tree (27 crates
   against the plugin's 243 on Linux), so it builds in seconds and needs no
-  GTK or WebKit headers. `scan_blocking` and every model type now live there, and
-  the plugin re-exports them unchanged: existing imports keep working. Window
-  systems other than Tauri's can pass their monitors in through
-  `scan_with_monitors` and `MonitorHint`. The two crates are released in
-  lockstep, each plugin release pinned to the engine release it was tested
-  with.
+  GTK or WebKit headers. `scan_blocking` and every model type now live
+  there, and the plugin re-exports them unchanged: existing imports keep
+  working. Window systems other than Tauri's can pass their monitors in
+  through `scan_with_monitors` and `MonitorHint`. The two crates are released
+  in lockstep, each plugin release pinned to the engine release it was
+  tested with.
 
 ### Changed
 
