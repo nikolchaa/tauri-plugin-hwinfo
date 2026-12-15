@@ -276,22 +276,27 @@ Empty on a desktop. Requires the `battery` cargo feature.
 
 ## Mobile
 
-Android and iOS fall back to the portable collectors: `cpu` (without CPUID
-extras on Arm), `memory` totals, `storage.volumes`, `network`, `os`, and
-`battery` on iOS. Everything platform-native is `null`, with a warning naming
-what is missing. On top of that:
+Android and iOS have native backends. Where an app sandbox hides something
+(physical drives, link speeds, serial numbers, DIMM inventory) the field is
+`null` or the list empty, and `scan.warnings` says so. Per section:
 
-- `display` lists the device screen as the Tauri runtime reports it:
-  resolution, position, `scaleFactor` and `isPrimary`. EDID identity, refresh
-  rate and physical size stay `null`.
-- `gpu` is populated on Android at `capabilities` and above, from Vulkan
-  (`libvulkan.so` ships with every Android 7+ device). iOS has no Vulkan
-  loader, so it stays empty there.
-- `cpu.usagePercent` and per-core `usagePercent` are `null` on Android, with
-  a warning: apps cannot read `/proc/stat` since Android 8.
-- `os.name` is `"Android"` / `"iOS"` and `os.family` is `"android"` / `"ios"`.
-- `battery` on iOS goes through IOKit, which is not public API on iOS; expect
-  an empty list. Android has no battery backend.
+| Section | Android | iOS |
+| --- | --- | --- |
+| `cpu` | SoC from `ro.soc.manufacturer` / `ro.soc.model` (Android 12+), else the `Hardware` line of `/proc/cpuinfo`; `maxFrequency` from the fastest cluster's `cpuinfo_max_freq`. | `manufacturer` `"Apple Inc."`, `model` from `machdep.cpu.brand_string` where the kernel publishes it, core counts and L1/L2 sizes from `sysctl`. |
+| `gpu` | Vulkan, at **every** detail level: a phone has one always-on GPU and Vulkan is the only way an app can name it. Empty with the `vulkan` feature off. | Metal: the system device, `kind` `integrated`, `api.metal` `true`, `sharedMemoryMb` from `recommendedMaxWorkingSetSize` (iOS 16+). |
+| `memory` | Totals. `modules` is empty: soldered LPDDR has no slots. | Totals. `modules` is empty: unified memory. |
+| `storage` | `volumes` only. | `volumes` only. |
+| `display` | The Tauri runtime's screen, plus the panel's refresh rate from `DisplayManager`. | The Tauri runtime's screen, plus the panel's top refresh rate from `UIScreen.maximumFramesPerSecond` (120 on ProMotion). |
+| `battery` | `BatteryManager`'s sticky broadcast: charge, state, technology, voltage, temperature, cycle count (Android 14+), time to full while charging. Charge rate is `null`: `CURRENT_NOW` units and sign differ between vendors. Empty on mains-powered devices. | `UIDevice`: charge and state, which is all iOS publishes. Battery monitoring is switched back off afterwards if the app had it off. Empty in the simulator. |
+| `board` | `system.manufacturer` / `.product` / `.family` from `Build.MANUFACTURER` / `MODEL` / `DEVICE`; `product` is `Build.BOARD`; `bios.version` is `Build.BOOTLOADER`; `chassis.kind` `"Tablet"` when the build declares one. | `system.product` is the model identifier (`"iPhone16,1"`), `product` the board name (`"D83AP"`), `chassis.kind` `"Hand Held"` or `"Tablet"` from the identifier. |
+| `os` | `name` `"Android"`, `build` from `Build.ID`, `codename` on preview builds, `virtualization` `"qemu"` in the emulator. | `name` `"iOS"`, `build` from `kern.osversion`, `virtualization` `"simulator"` in the simulator. |
+
+Battery and display state on Android come from framework services reached
+over JNI with the application context the Tauri runtime registers;
+`scan_blocking` in a binary that is not a Tauri app has no context, so those
+two report a warning instead. UIKit reads on iOS are posted to the main thread
+and abandoned with a warning after 500 ms, so a host that blocks its main
+thread on a scan does not deadlock.
 
 `sysinfo` already restricts itself to App Store-safe APIs when built for iOS.
 Its `apple-app-store` feature only matters for sandboxed Mac App Store builds.

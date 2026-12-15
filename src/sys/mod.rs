@@ -24,12 +24,37 @@ mod windows;
 #[cfg(target_os = "windows")]
 use self::windows as imp;
 
-#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+#[cfg(target_os = "android")]
+mod android;
+#[cfg(target_os = "android")]
+use self::android as imp;
+
+#[cfg(target_os = "ios")]
+mod ios;
+#[cfg(target_os = "ios")]
+use self::ios as imp;
+
+#[cfg(not(any(
+    target_os = "linux",
+    target_os = "macos",
+    target_os = "windows",
+    target_os = "android",
+    target_os = "ios"
+)))]
 mod unsupported;
-#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+#[cfg(not(any(
+    target_os = "linux",
+    target_os = "macos",
+    target_os = "windows",
+    target_os = "android",
+    target_os = "ios"
+)))]
 use self::unsupported as imp;
 
 pub(crate) mod util;
+
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) mod sysctl;
 
 /// Per-package CPU facts the portable path cannot reach.
 #[derive(Debug, Clone, Default)]
@@ -133,6 +158,12 @@ pub fn displays(ctx: &mut Ctx) -> Vec<DisplayNative> {
     imp::displays(ctx)
 }
 
+/// Batteries on the mobile platforms, which `starship-battery` cannot read.
+#[cfg(all(feature = "battery", any(target_os = "android", target_os = "ios")))]
+pub fn batteries(ctx: &mut Ctx) -> Vec<Battery> {
+    imp::batteries(ctx)
+}
+
 pub fn board(ctx: &mut Ctx) -> Board {
     imp::board(ctx)
 }
@@ -147,6 +178,11 @@ pub fn hip(ctx: &mut Ctx) -> crate::scan::compute::Hip {
 }
 
 /// Resolve a PCI vendor ID to the name the vendor uses in its own drivers.
+// Only Vulkan and the PCI-enumerating desktop backends name vendors.
+#[cfg_attr(
+    all(not(feature = "vulkan"), any(target_os = "android", target_os = "ios")),
+    allow(dead_code)
+)]
 pub fn pci_vendor_name(vendor_id: u32) -> Option<&'static str> {
     Some(match vendor_id {
         0x1002 | 0x1022 => "Advanced Micro Devices, Inc.",

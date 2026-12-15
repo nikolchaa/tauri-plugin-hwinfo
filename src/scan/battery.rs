@@ -1,9 +1,14 @@
 use super::Ctx;
 use crate::models::*;
 
-// `starship-battery` has no implementation for Android or iOS and fails to
-// build there outright, so the cargo feature alone is not enough to enable
-// this collector.
+// Desktop platforms read batteries through `starship-battery`. It has no
+// Android backend at all, and its iOS one goes through IOKit, which is not
+// public API there; both mobile platforms ask their own frameworks instead.
+
+#[cfg(all(feature = "battery", any(target_os = "android", target_os = "ios")))]
+pub fn collect(ctx: &mut Ctx) -> Vec<Battery> {
+    crate::sys::batteries(ctx)
+}
 
 #[cfg(not(all(
     feature = "battery",
@@ -11,6 +16,7 @@ use crate::models::*;
         target_os = "windows",
         target_os = "linux",
         target_os = "macos",
+        target_os = "android",
         target_os = "ios"
     )
 )))]
@@ -28,12 +34,7 @@ pub fn collect(ctx: &mut Ctx) -> Vec<Battery> {
 
 #[cfg(all(
     feature = "battery",
-    any(
-        target_os = "windows",
-        target_os = "linux",
-        target_os = "macos",
-        target_os = "ios"
-    )
+    any(target_os = "windows", target_os = "linux", target_os = "macos")
 ))]
 pub fn collect(ctx: &mut Ctx) -> Vec<Battery> {
     use starship_battery::units::{

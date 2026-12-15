@@ -118,9 +118,12 @@ pub fn run(mut ctx: Ctx, sections: &[Section]) -> SystemInfo {
     // Run the Vulkan probe once up front so a machine with several adapters
     // does not pay for repeated loader initialisation. It is a device probe,
     // not a free read - on a hybrid laptop it can wake a sleeping dGPU - so it
-    // waits for the capabilities tier.
+    // waits for the capabilities tier. Android is the exception: a phone has
+    // one always-on GPU and Vulkan is the only way an app can name it.
     #[cfg(feature = "vulkan")]
-    let vulkan = if want(Section::Gpu) && ctx.wants(DetailLevel::Capabilities) {
+    let vulkan = if want(Section::Gpu)
+        && (ctx.wants(DetailLevel::Capabilities) || cfg!(target_os = "android"))
+    {
         vulkan::probe(&mut ctx)
     } else {
         Vec::new()

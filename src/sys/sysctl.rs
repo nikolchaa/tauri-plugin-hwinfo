@@ -1,7 +1,7 @@
 //! `sysctl` through libc rather than by spawning the `sysctl` binary.
 //!
-//! The CPU section runs at every detail level, so a process spawn there was
-//! the most-paid cost on macOS. `sysctlbyname` is the same interface the tool
+//! Shared by macOS and iOS. The CPU section runs at every detail level, so a
+//! process spawn there was the most-paid cost on macOS. `sysctlbyname` is the same interface the tool
 //! itself uses, and these keys have been stable for the life of the platform.
 
 use std::ffi::CString;
@@ -102,6 +102,7 @@ pub fn integer(name: &str) -> Option<u64> {
 }
 
 /// Whether a boolean-ish key is set to a non-zero value.
+#[cfg_attr(target_os = "ios", allow(dead_code))] // Only macOS reads flags.
 pub fn flag(name: &str) -> Option<bool> {
     integer(name).map(|v| v != 0)
 }

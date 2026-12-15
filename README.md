@@ -345,15 +345,17 @@ cargo run --example dump -- full unsafe
   public API - memory modules, physical disks, the GPU list - and for the
   hardware UUID in unsafe mode. Apple silicon has no DIMM slots and no discrete
   GPU, so those fields are `null` because the hardware has no such thing.
-- **Mobile** - Android and iOS get the portable subset (CPU, memory, storage,
-  network, OS) with a warning naming what is missing, instead of the placeholder
-  values v1 returned. The display section reports the device screen as the
-  Tauri runtime sees it - resolution, position and scale factor. On Android,
-  the GPU shows up at `capabilities` through Vulkan (Adreno, Mali, ...), and CPU
-  load is `null` with a warning because Android keeps `/proc/stat` from apps.
-  `sysinfo` already confines itself to App Store-safe APIs on iOS; the iOS
-  battery reading goes through IOKit, which is not public API there, so expect
-  it to come back empty.
+- **Android** - Device identity comes from system properties, the values
+  `android.os.Build` is made of, read through the NDK's C API: the SoC, the
+  model and codename, the build ID. The battery and the panel's refresh rate
+  come from `BatteryManager` and `DisplayManager` over JNI, using the context
+  the Tauri runtime registers, so there is no Kotlin layer to build. The GPU is
+  named through Vulkan at every detail level (Adreno, Mali, ...). CPU load is
+  `null` with a warning because Android keeps `/proc/stat` from apps.
+- **iOS** - `sysctl` for the model identifier, board and build, Metal for the
+  GPU, and UIKit for the battery and the screen's refresh rate. UIKit reads run
+  on the main thread with a timeout, so a host blocking its main thread gets a
+  warning rather than a deadlock. Only public APIs are used.
 
   > **iOS builds currently need an older `libc`.** `libc` 0.2.190 removed iOS
   > constants that `sysinfo` 0.39 still uses

@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Native Android and iOS backends. Until now both fell back to the portable
+  collectors, so a phone reported no battery, no board or device identity,
+  and on iOS no GPU at all. See the Mobile
+  section of [`docs/CONTRACT.md`](docs/CONTRACT.md) for every field.
+  - Android reads device identity from system properties through the NDK's
+    C API: the SoC, `Build.MODEL` / `MANUFACTURER` / `DEVICE` / `BOARD`, the
+    bootloader and build ID, and the emulator. The battery (charge, state,
+    technology, voltage, temperature, cycle count, time to full) and the
+    panel's refresh rate come from `BatteryManager` and `DisplayManager` over
+    JNI, with the context the Tauri runtime registers. There is no Kotlin layer
+    to build. The GPU is named through Vulkan at every detail level, since a
+    phone has no other source an app may read.
+  - iOS reads the model identifier, board name and build through `sysctl`,
+    the GPU through Metal, and the battery and the screen's top refresh rate
+    through UIKit. UIKit is called on the main thread with a 500 ms timeout,
+    so a host blocking its main thread gets a warning rather than a deadlock.
+    The previous IOKit battery path, which is not public API on iOS and always
+    came back empty, is gone, along with `starship-battery` on iOS.
+
 ### Changed
 
 - Every public model, enum and `Error` is now `#[non_exhaustive]`, so 1.x

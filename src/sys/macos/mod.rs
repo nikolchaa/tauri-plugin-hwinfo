@@ -25,7 +25,7 @@ use crate::scan::gpu::blank_gpu;
 use crate::scan::{clean, clean_opt, to_mb, Ctx};
 
 mod display;
-mod sysctl;
+use super::sysctl;
 
 // ---------------------------------------------------------------------------
 // Shared plumbing

@@ -32,15 +32,31 @@ raw-cpuid = "11"
 
 # starship-battery has no backend for Android and fails to build there outright
 # (a `compile_error!` rather than a graceful stub), so it is scoped to the
-# platforms it actually supports. iOS is one of them: it shares the Darwin
-# IOKit backend with macOS.
-[target.'cfg(any(target_os = "windows", target_os = "linux", target_os = "macos", target_os = "ios"))'.dependencies]
+# desktop platforms. Its iOS backend goes through IOKit, which is not public
+# API there and answers nothing; iOS reads UIKit instead.
+[target.'cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))'.dependencies]
 starship-battery = { version = "0.11", optional = true }
 
-# macOS: `sysctlbyname`, which replaces spawning the `sysctl` binary.
+# macOS and iOS: `sysctlbyname`, which replaces spawning the `sysctl` binary.
 # Linux: the read-only DRM mode ioctls that report each display's current mode.
-[target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
+# Android: `__system_property_get`, the C API behind `android.os.Build`.
+[target.'cfg(any(target_os = "macos", target_os = "ios", target_os = "linux", target_os = "android"))'.dependencies]
 libc = "0.2"
+
+# Android: the battery and display services, which only the Java framework
+# exposes. `ndk-context` hands over the VM and application context the Tauri
+# runtime registered at startup.
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
+ndk-context = "0.1"
+
+# iOS: UIKit for the battery and screen, Metal for the GPU.
+[target.'cfg(target_os = "ios")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString"] }
+objc2-ui-kit = { version = "0.3", default-features = false, features = ["std", "UIDevice", "UIScreen"] }
+objc2-metal = { version = "0.3", default-features = false, features = ["std", "MTLDevice"] }
+dispatch2 = { version = "0.3", default-features = false, features = ["std"] }
 
 [target.'cfg(windows)'.dependencies]
 wmi = "0.18"
