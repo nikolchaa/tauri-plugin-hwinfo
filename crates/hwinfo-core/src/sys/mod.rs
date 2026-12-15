@@ -96,6 +96,7 @@ pub struct DisplayNative {
     pub width: Option<u32>,
     pub height: Option<u32>,
     pub refresh_rate_hz: Option<f64>,
+    pub scale_factor: Option<f64>,
     pub native_width: Option<u32>,
     pub native_height: Option<u32>,
     pub position_x: Option<i32>,

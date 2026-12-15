@@ -93,7 +93,10 @@ fn merge(ctx: &Ctx, monitor: Option<&MonitorHint>, native: DisplayNative) -> Dis
             refresh_rate_hz: native.refresh_rate_hz,
         },
         native_resolution,
-        scale_factor: monitor.map(|m| m.scale_factor).unwrap_or(1.0),
+        scale_factor: native
+            .scale_factor
+            .or(monitor.map(|m| m.scale_factor))
+            .unwrap_or(1.0),
         position_x: monitor
             .map(|m| m.position_x)
             .or(native.position_x)

@@ -37,6 +37,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   cards (`0x73BF` is the RX 6900 XT, 6800 XT or 6800 depending on revision).
   Anything else keeps the `pci.ids` name.
 
+### Fixed
+
+- Android, found by running the 1.0.0 backend on an emulator:
+  - `scaleFactor` read `1.0`, which is what Tauri's monitor list reports
+    there. It now comes from the display density (2.625 on a 420 dpi phone).
+  - `storage.volumes` listed about a hundred mounts, most of them read-only
+    system-module images under `/apex` or pseudo-filesystems with no size.
+    Those are left out.
+  - `network` came back empty without a warning. Android denies apps the
+    interface list, and the warning now says so.
+
 ## [1.0.0]
 
 The first stable release, and the one `cargo add tauri-plugin-hwinfo` and

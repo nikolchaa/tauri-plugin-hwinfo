@@ -28,6 +28,7 @@ pub fn collect(ctx: &mut Ctx) -> Storage {
     let filesystems = FilesystemIds::read(ctx);
     let volumes = mounted
         .iter()
+        .filter(|d| listed(&d.mount_point().to_string_lossy(), d.total_space()))
         .map(|d| {
             let total = d.total_space();
             let available = d.available_space();
@@ -47,6 +48,18 @@ pub fn collect(ctx: &mut Ctx) -> Storage {
         .collect();
 
     Storage { disks, volumes }
+}
+
+/// Android mounts every system module (`/apex/...`) and a dozen sizeless
+/// pseudo-filesystems; none of them is storage an app can use.
+fn listed(mount_point: &str, total: u64) -> bool {
+    if cfg!(target_os = "android") {
+        total > 0
+            && !mount_point.starts_with("/apex/")
+            && !mount_point.starts_with("/bootstrap-apex/")
+    } else {
+        true
+    }
 }
 
 enum FilesystemIds {

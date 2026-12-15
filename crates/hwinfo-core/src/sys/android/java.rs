@@ -266,9 +266,31 @@ pub fn display() -> Result<Option<DisplayNative>, String> {
             (u32::try_from(w).ok(), u32::try_from(h).ok())
         };
 
+        // Tauri's monitor reports 1.0 on Android; the density is the real scale.
+        let density = {
+            let resources = env
+                .call_method(
+                    context,
+                    "getResources",
+                    "()Landroid/content/res/Resources;",
+                    &[],
+                )?
+                .l()?;
+            let metrics = env
+                .call_method(
+                    &resources,
+                    "getDisplayMetrics",
+                    "()Landroid/util/DisplayMetrics;",
+                    &[],
+                )?
+                .l()?;
+            env.get_field(&metrics, "density", "F")?.f()?
+        };
+
         Ok(Some(DisplayNative {
             width,
             height,
+            scale_factor: (density > 0.0).then(|| f64::from(density)),
             refresh_rate_hz: (refresh > 0.0).then(|| (f64::from(refresh) * 100.0).round() / 100.0),
             is_internal: Some(true),
             is_primary: Some(true),

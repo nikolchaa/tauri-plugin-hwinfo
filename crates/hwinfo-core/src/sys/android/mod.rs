@@ -81,8 +81,7 @@ pub fn disks(ctx: &mut Ctx) -> Vec<Disk> {
     Vec::new()
 }
 
-pub fn network(ctx: &mut Ctx) -> HashMap<String, NetNative> {
-    ctx.warn("network: adapter descriptions and link speeds are not visible to Android apps");
+pub fn network(_ctx: &mut Ctx) -> HashMap<String, NetNative> {
     HashMap::new()
 }
 

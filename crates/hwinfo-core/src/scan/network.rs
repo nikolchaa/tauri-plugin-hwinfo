@@ -41,6 +41,13 @@ pub fn collect(ctx: &mut Ctx) -> Vec<NetworkInterface> {
         })
         .collect();
 
+    if out.is_empty() {
+        ctx.warn(if cfg!(target_os = "android") {
+            "network: Android does not let apps read the interface list"
+        } else {
+            "network: no interfaces were found"
+        });
+    }
     out.sort_by(|a, b| a.name.cmp(&b.name));
     out
 }
