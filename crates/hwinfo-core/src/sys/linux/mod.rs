@@ -269,10 +269,11 @@ fn drm_gpus(ctx: &mut Ctx) -> Vec<Gpu> {
                 .map(str::to_string)
                 .unwrap_or_else(|| format!("Vendor 0x{vendor_id:04X}"));
 
-            // sysfs carries no model string, only identifiers. The PCI ID
-            // database resolves them; failing that, the Vulkan merge usually
+            // sysfs carries no model string, only identifiers. The ID
+            // databases resolve them; failing that, the Vulkan merge usually
             // supplies a name, and the identifiers are present regardless.
-            let model = pci_device_name(vendor_id, device_id)
+            let revision = read_hex(device.join("revision"));
+            let model = gpu_model_name(vendor_id, device_id, revision)
                 .unwrap_or_else(|| format!("Device 0x{device_id:04X}"));
 
             let mut gpu = blank_gpu(manufacturer, model);
@@ -280,7 +281,7 @@ fn drm_gpus(ctx: &mut Ctx) -> Vec<Gpu> {
             gpu.vendor_id_hex = Some(format!("0x{vendor_id:04X}"));
             gpu.device_id = Some(device_id);
             gpu.device_id_hex = Some(format!("0x{device_id:04X}"));
-            gpu.revision = read_hex(device.join("revision"));
+            gpu.revision = revision;
             gpu.subsystem_id = read_hex(device.join("subsystem_device"))
                 .zip(read_hex(device.join("subsystem_vendor")))
                 .map(|(dev, ven)| format!("0x{dev:04X}{ven:04X}"));
@@ -326,6 +327,51 @@ fn drm_gpus(ctx: &mut Ctx) -> Vec<Gpu> {
 /// 10de  NVIDIA Corporation
 /// \t2820  AD107M [GeForce RTX 4060 Max-Q]
 /// ```
+/// The name an adapter is sold under, where a database knows it.
+fn gpu_model_name(vendor_id: u32, device_id: u32, revision: Option<u32>) -> Option<String> {
+    let marketing = (vendor_id == 0x1002)
+        .then(|| revision.and_then(|rev| amdgpu_marketing_name(device_id, rev)))
+        .flatten();
+    marketing.or_else(|| pci_device_name(vendor_id, device_id))
+}
+
+/// AMD's own product name, from the table libdrm ships for `amdgpu`.
+///
+/// `pci.ids` names the silicon (`"Navi 21 [Radeon RX 6950 XT]"`), and one
+/// device ID often covers several products told apart only by revision.
+/// `amdgpu.ids` is keyed by both, so it names the exact card
+/// (`"AMD Radeon RX 6950 XT"`). Only an exact device-and-revision match is
+/// used; anything else falls back to `pci.ids` rather than guessing.
+fn amdgpu_marketing_name(device_id: u32, revision: u32) -> Option<String> {
+    const TABLES: [&str; 3] = [
+        "/usr/share/libdrm/amdgpu.ids",
+        "/usr/local/share/libdrm/amdgpu.ids",
+        // NixOS exposes packages only through the current system profile.
+        "/run/current-system/sw/share/libdrm/amdgpu.ids",
+    ];
+    let contents = TABLES
+        .iter()
+        .find_map(|path| std::fs::read_to_string(path).ok())?;
+    amdgpu_ids_lookup(&contents, device_id, revision)
+}
+
+/// One `amdgpu.ids` row is the device ID and revision in hex, then the
+/// product name, each separated by a comma and a tab.
+fn amdgpu_ids_lookup(table: &str, device_id: u32, revision: u32) -> Option<String> {
+    table
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+        .find_map(|line| {
+            let mut fields = line.splitn(3, ',');
+            let device = u32::from_str_radix(fields.next()?.trim(), 16).ok()?;
+            let rev = u32::from_str_radix(fields.next()?.trim(), 16).ok()?;
+            if device != device_id || rev != revision {
+                return None;
+            }
+            clean(fields.next()?)
+        })
+}
+
 fn pci_device_name(vendor_id: u32, device_id: u32) -> Option<String> {
     const DATABASES: [&str; 5] = [
         "/usr/share/hwdata/pci.ids",
@@ -407,7 +453,8 @@ fn pci_class_gpus(known: &std::collections::HashSet<String>) -> Vec<Gpu> {
             let manufacturer = super::pci_vendor_name(vendor_id)
                 .map(str::to_string)
                 .unwrap_or_else(|| format!("Vendor 0x{vendor_id:04X}"));
-            let model = pci_device_name(vendor_id, device_id)
+            let revision = read_hex(path.join("revision"));
+            let model = gpu_model_name(vendor_id, device_id, revision)
                 .unwrap_or_else(|| format!("Device 0x{device_id:04X}"));
 
             let mut gpu = blank_gpu(manufacturer, model);
@@ -415,7 +462,7 @@ fn pci_class_gpus(known: &std::collections::HashSet<String>) -> Vec<Gpu> {
             gpu.vendor_id_hex = Some(format!("0x{vendor_id:04X}"));
             gpu.device_id = Some(device_id);
             gpu.device_id_hex = Some(format!("0x{device_id:04X}"));
-            gpu.revision = read_hex(path.join("revision"));
+            gpu.revision = revision;
             gpu.subsystem_id = read_hex(path.join("subsystem_device"))
                 .zip(read_hex(path.join("subsystem_vendor")))
                 .map(|(dev, ven)| format!("0x{dev:04X}{ven:04X}"));
@@ -1354,8 +1401,8 @@ fn container() -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::{
-        classify_gpu, hip_version_from_filename, hip_version_to_rocm, parse_u64_any, pci_address,
-        secure_boot_mode,
+        amdgpu_ids_lookup, classify_gpu, hip_version_from_filename, hip_version_to_rocm,
+        parse_u64_any, pci_address, secure_boot_mode,
     };
     use crate::models::GpuKind;
 
@@ -1397,6 +1444,33 @@ mod tests {
             classify_gpu(0x15AD, None, None, false, false),
             GpuKind::Virtual
         );
+    }
+
+    #[test]
+    fn amdgpu_names_need_the_exact_revision() {
+        // Abridged from libdrm 2.4.134.
+        let table = "\
+# List of AMDGPU IDs
+#
+# Syntax:
+# device_id,\trevision_id,\tproduct_name        <-- single tab after comma
+
+1.0.0
+73A5,\tC0,\tAMD Radeon RX 6950 XT
+73BF,\tC0,\tAMD Radeon RX 6900 XT
+73BF,\tC1,\tAMD Radeon RX 6800 XT
+";
+        assert_eq!(
+            amdgpu_ids_lookup(table, 0x73A5, 0xC0).as_deref(),
+            Some("AMD Radeon RX 6950 XT")
+        );
+        // One device ID, two products: only the revision tells them apart.
+        assert_eq!(
+            amdgpu_ids_lookup(table, 0x73BF, 0xC1).as_deref(),
+            Some("AMD Radeon RX 6800 XT")
+        );
+        assert_eq!(amdgpu_ids_lookup(table, 0x73BF, 0xFF), None);
+        assert_eq!(amdgpu_ids_lookup(table, 0x1234, 0xC0), None);
     }
 
     #[test]

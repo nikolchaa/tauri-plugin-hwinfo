@@ -28,6 +28,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   lockstep, each plugin release pinned to the engine release it was tested
   with.
 
+### Changed
+
+- AMD GPUs on Linux are named the way AMD sells them: `"AMD Radeon RX 6950
+  XT"` rather than `pci.ids`' silicon name, `"Navi 21 [Radeon RX 6950 XT]"`.
+  The name comes from the `amdgpu.ids` table libdrm installs, and only on an
+  exact device and revision match, since one device ID often covers several
+  cards (`0x73BF` is the RX 6900 XT, 6800 XT or 6800 depending on revision).
+  Anything else keeps the `pci.ids` name.
+
 ## [1.0.0]
 
 The first stable release, and the one `cargo add tauri-plugin-hwinfo` and
