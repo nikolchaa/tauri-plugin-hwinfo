@@ -356,6 +356,13 @@ export interface Volume {
   name: string | null;
   /** e.g. `"NTFS"`, `"ext4"`, `"apfs"`. */
   fileSystem: string | null;
+  /**
+   * Identifies the filesystem behind this mount point. Mounts of the same one
+   * (btrfs subvolumes, bind mounts, a Windows volume at a drive letter and a
+   * folder) share it, and share their space: count it once when adding up
+   * capacity. Opaque, and not stable across reboots.
+   */
+  filesystemId: string | null;
   totalMb: number;
   availableMb: number;
   usedMb: number;

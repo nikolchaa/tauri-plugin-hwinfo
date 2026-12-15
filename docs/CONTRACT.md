@@ -161,6 +161,7 @@ All require `detail: "full"`.
 | `mountPoint` | `string` | `"C:\\"`, `"/"`. |
 | `name` | `string?` | Underlying device. |
 | `fileSystem` | `string?` | `"NTFS"`, `"ext4"`, `"apfs"`. |
+| `filesystemId` | `string?` | Equal for every mount of the same filesystem, so they can be grouped and their space counted once. Opaque and not stable across reboots. Linux and Android: the superblock device from `/proc/self/mountinfo` (`"0:38"`), which btrfs subvolumes and bind mounts share. macOS and iOS: the device ID; APFS volumes are separate filesystems, so they differ even when they share a container's space. Windows: the volume serial number. |
 | `totalMb` / `availableMb` / `usedMb` | `number` | |
 | `isRemovable` / `isReadOnly` | `boolean` | |
 

@@ -589,6 +589,12 @@ pub struct Volume {
     pub name: Option<String>,
     /// e.g. `"NTFS"`, `"ext4"`, `"apfs"`.
     pub file_system: Option<String>,
+    /// Identifies the filesystem behind this mount point, so mounts of the
+    /// same one can be grouped: btrfs subvolumes, bind mounts, a Windows
+    /// volume at both a drive letter and a folder. Equal values within one
+    /// scan mean the same filesystem and the same space, so count it once
+    /// when adding up capacity. Opaque, and not stable across reboots.
+    pub filesystem_id: Option<String>,
     /// Capacity of the filesystem.
     pub total_mb: u64,
     /// Free space usable by the current user.

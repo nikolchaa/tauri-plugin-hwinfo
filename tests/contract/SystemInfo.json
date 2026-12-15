@@ -134,6 +134,7 @@
         "mountPoint": "/",
         "name": "root",
         "fileSystem": "ext4",
+        "filesystemId": "259:3",
         "totalMb": 476837,
         "availableMb": 238418,
         "usedMb": 238419,

@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `storage.volumes[].filesystemId`, equal for every mount of the same
+  filesystem. A btrfs system lists each mounted subvolume (`/`, `/home`, and
+  on openSUSE about ten more) as its own volume with the same totals, since
+  they share one pool of space; adding those up counted the disk once per
+  subvolume. Group by `filesystemId` to count it once. Linux and Android read
+  the superblock device from `/proc/self/mountinfo`, because btrfs gives each
+  subvolume its own `st_dev`; macOS and iOS use the device ID, Windows the
+  volume serial number.
+
 - `hwinfo-core`, the detection engine as a crate of its own, for programs
   with no Tauri in them. It has none of Tauri's dependency tree (27 crates
   against the plugin's 243 on Linux), so it builds in seconds and needs no
