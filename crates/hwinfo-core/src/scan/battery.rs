@@ -1,9 +1,7 @@
 use super::Ctx;
 use crate::models::*;
 
-// Desktop platforms read batteries through `starship-battery`. It has no
-// Android backend at all, and its iOS one goes through IOKit, which is not
-// public API there; both mobile platforms ask their own frameworks instead.
+// starship-battery has no Android backend, and its iOS one uses private IOKit.
 
 #[cfg(all(feature = "battery", any(target_os = "android", target_os = "ios")))]
 pub fn collect(ctx: &mut Ctx) -> Vec<Battery> {

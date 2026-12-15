@@ -1,7 +1,7 @@
-//! `sysctl` through libc rather than by spawning the `sysctl` binary.
+//! `sysctl` through libc on macOS and iOS, rather than by spawning the binary.
 //!
-//! Shared by macOS and iOS. The CPU section runs at every detail level, so a
-//! process spawn there was the most-paid cost on macOS. `sysctlbyname` is the same interface the tool
+//! The CPU section runs at every detail level, so a process spawn there was
+//! the most-paid cost on macOS. `sysctlbyname` is the same interface the tool
 //! itself uses, and these keys have been stable for the life of the platform.
 
 use std::ffi::CString;

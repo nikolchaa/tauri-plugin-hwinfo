@@ -1,9 +1,5 @@
-//! UIKit reads, which must happen on the main thread.
-//!
-//! The scan runs on a worker thread, so each read is posted to the main
-//! queue and awaited with a timeout. Posting asynchronously and timing out,
-//! rather than `dispatch_sync`, means a host that blocks its main thread on a
-//! scan gets a warning instead of a deadlock.
+//! UIKit reads, posted to the main thread with a timeout so a host blocking its
+//! main thread on a scan gets a warning, not a deadlock.
 
 use std::sync::mpsc;
 use std::time::Duration;
@@ -31,7 +27,6 @@ where
 
     let (tx, rx) = mpsc::sync_channel(1);
     DispatchQueue::main().exec_async(move || {
-        // Work on the main queue runs on the main thread.
         if let Some(mtm) = MainThreadMarker::new() {
             let _ = tx.send(f(mtm));
         }
@@ -40,8 +35,7 @@ where
         .map_err(|_| "the main thread did not answer within 500 ms".to_string())
 }
 
-/// The built-in screen: native pixel size and the panel's top refresh rate
-/// (120 on ProMotion displays, which vary their rate below that).
+/// Native pixel size and the top refresh rate (120 on ProMotion).
 pub fn display() -> Result<DisplayNative, String> {
     on_main(|mtm| {
         #[allow(deprecated)] // `mainScreen` is the device's own panel on iPhone.
@@ -59,11 +53,7 @@ pub fn display() -> Result<DisplayNative, String> {
     })
 }
 
-/// The device battery from `UIDevice`.
-///
-/// Monitoring must be switched on for the values to be live. If the app had
-/// it off, it is switched back off afterwards, so the scan leaves no trace in
-/// the app's own battery notifications.
+/// Monitoring is switched back off afterwards if the app had it off.
 #[cfg(feature = "battery")]
 pub fn battery() -> Result<Vec<Battery>, String> {
     let (level, state) = on_main(|mtm| {
@@ -79,7 +69,7 @@ pub fn battery() -> Result<Vec<Battery>, String> {
         reading
     })?;
 
-    // The simulator, and devices that report nothing, answer -1 and Unknown.
+    // The simulator answers -1 and Unknown.
     if level < 0.0 && state == UIDeviceBatteryState::Unknown {
         return Err("UIKit reports no battery (the simulator has none)".into());
     }
@@ -91,7 +81,6 @@ pub fn battery() -> Result<Vec<Battery>, String> {
         _ => BatteryState::Unknown,
     };
 
-    // iOS publishes the charge level and state to apps, and nothing else.
     Ok(vec![Battery {
         vendor: None,
         model: None,

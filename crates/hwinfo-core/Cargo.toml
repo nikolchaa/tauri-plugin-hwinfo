@@ -26,27 +26,18 @@ libloading = { version = "0.9", optional = true }
 [target.'cfg(any(target_arch = "x86", target_arch = "x86_64"))'.dependencies]
 raw-cpuid = "11"
 
-# starship-battery has no backend for Android and fails to build there outright
-# (a `compile_error!` rather than a graceful stub), so it is scoped to the
-# desktop platforms. Its iOS backend goes through IOKit, which is not public
-# API there and answers nothing; iOS reads UIKit instead.
+# starship-battery fails to build on Android, and its iOS backend uses private IOKit.
 [target.'cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))'.dependencies]
 starship-battery = { version = "0.11", optional = true }
 
-# macOS and iOS: `sysctlbyname`, which replaces spawning the `sysctl` binary.
-# Linux: the read-only DRM mode ioctls that report each display's current mode.
-# Android: `__system_property_get`, the C API behind `android.os.Build`.
+# sysctlbyname (Apple), DRM ioctls (Linux), system properties (Android).
 [target.'cfg(any(target_os = "macos", target_os = "ios", target_os = "linux", target_os = "android"))'.dependencies]
 libc = "0.2"
 
-# Android: the battery and display services, which only the Java framework
-# exposes. `ndk-context` hands over the VM and application context the app's
-# runtime (Tauri's included) registers at startup.
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21"
 ndk-context = "0.1"
 
-# iOS: UIKit for the battery and screen, Metal for the GPU.
 [target.'cfg(target_os = "ios")'.dependencies]
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString"] }

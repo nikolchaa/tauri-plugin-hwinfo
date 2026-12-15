@@ -159,7 +159,6 @@ pub fn displays(ctx: &mut Ctx) -> Vec<DisplayNative> {
     imp::displays(ctx)
 }
 
-/// Batteries on the mobile platforms, which `starship-battery` cannot read.
 #[cfg(all(feature = "battery", any(target_os = "android", target_os = "ios")))]
 pub fn batteries(ctx: &mut Ctx) -> Vec<Battery> {
     imp::batteries(ctx)
@@ -179,7 +178,6 @@ pub fn hip(ctx: &mut Ctx) -> crate::scan::compute::Hip {
 }
 
 /// Resolve a PCI vendor ID to the name the vendor uses in its own drivers.
-// Only Vulkan and the PCI-enumerating desktop backends name vendors.
 #[cfg_attr(
     all(not(feature = "vulkan"), any(target_os = "android", target_os = "ios")),
     allow(dead_code)

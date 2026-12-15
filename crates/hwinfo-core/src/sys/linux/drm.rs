@@ -1,20 +1,5 @@
-//! The current mode of a display, from the kernel's DRM mode-setting API.
-//!
-//! sysfs lists every mode a connector supports, but not the one in use. That
-//! lives on the CRTC driving the connector, which only the mode ioctls expose:
-//! connector → encoder → CRTC → mode. All three are read-only getters that
-//! need neither DRM master nor `CAP_SYS_ADMIN`, and the whole walk costs about
-//! 0.1 ms.
-//!
-//! Two things keep it cheap and side-effect free:
-//!
-//! - Only connectors sysfs already reports as connected *and* enabled are
-//!   queried, so the device is being scanned out and is awake. Opening the DRM
-//!   node of a runtime-suspended adapter would wake it.
-//! - `GETCONNECTOR` is asked for one mode slot instead of zero. Zero is how a
-//!   DRM master requests a forced re-probe of the sink, which means DDC reads
-//!   that take tens of milliseconds. With a slot offered the kernel only
-//!   reports what it already knows.
+//! The current mode of each display, via the read-only DRM mode ioctls
+//! (connector → encoder → CRTC); sysfs only lists the modes a connector supports.
 
 // Off the generic-`_IOC` architectures only the tests use the mode decoding.
 #![cfg_attr(
@@ -32,13 +17,11 @@
 
 use std::path::Path;
 
-/// The mode a CRTC is currently scanning out.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CurrentMode {
     pub width: u32,
     pub height: u32,
-    /// Exact rate from the pixel clock and timings, to two decimals
-    /// (59.94, not the 60 the mode's rounded `vrefresh` field claims).
+    /// From the pixel clock, so 59.94 rather than the rounded 60.
     pub refresh_rate_hz: Option<f64>,
 }
 
@@ -121,9 +104,7 @@ const _: () = {
 const DRM_MODE_FLAG_INTERLACE: u32 = 1 << 4;
 const DRM_MODE_FLAG_DBLSCAN: u32 = 1 << 5;
 
-/// The architectures whose `_IOC` layout is the generic one. PowerPC, MIPS,
-/// SPARC and Alpha lay it out differently and are left out rather than
-/// guessed at; their displays keep a `null` current mode.
+/// Architectures with the generic `_IOC` layout; others get no current mode.
 #[cfg(any(
     target_arch = "x86",
     target_arch = "x86_64",
@@ -141,7 +122,6 @@ mod ioctl {
 
     use super::{from_mode, CurrentMode, GetConnector, GetCrtc, GetEncoder, ModeInfo};
 
-    /// `DRM_IOWR(nr, T)`.
     const fn drm_iowr<T>(nr: u64) -> u64 {
         const IOC_READ_WRITE: u64 = 3;
         const DRM_IOCTL_BASE: u64 = b'd' as u64;
@@ -152,8 +132,7 @@ mod ioctl {
     }
 
     pub fn current_mode(card: &Path, connector_id: u32) -> Option<CurrentMode> {
-        // Read-only is enough for the getters, and never makes this process
-        // DRM master on a seat that has no compositor holding it.
+        // Read-only, so this never becomes DRM master on a seat with no compositor.
         let file = File::options()
             .read(true)
             .custom_flags(libc::O_CLOEXEC | libc::O_NONBLOCK)
@@ -163,6 +142,7 @@ mod ioctl {
         let mut slot = ModeInfo::default();
         let mut connector = GetConnector {
             connector_id,
+            // Zero would make a DRM master force a slow re-probe of the sink.
             count_modes: 1,
             modes_ptr: &mut slot as *mut ModeInfo as u64,
             ..Default::default()
@@ -194,20 +174,14 @@ mod ioctl {
     }
 
     fn call<T>(file: &File, request: u64, arg: &mut T) -> Option<()> {
-        // SAFETY: `arg` is a live, exclusively borrowed `#[repr(C)]` struct
-        // whose size is encoded in `request`, so the kernel reads and writes
-        // exactly that struct. The only pointer field ever set (`modes_ptr`)
-        // points at a `ModeInfo` that outlives the call and has room for the
-        // one mode `count_modes` offers.
+        // SAFETY: `arg` is a live `#[repr(C)]` struct of the size encoded in
+        // `request`; `modes_ptr`, when set, points at a `ModeInfo` that outlives the call.
         let rc = unsafe { libc::ioctl(file.as_raw_fd(), request as _, arg as *mut T) };
         (rc == 0).then_some(())
     }
 }
 
-/// Look up the mode connector `connector_id` on `card` (a `/dev/dri/cardN`
-/// path) is currently showing. `None` when the device cannot be opened by
-/// this user or the connector has no active CRTC (a display switched off in
-/// the compositor).
+/// The mode `connector_id` on `card` is showing, if it has an active CRTC.
 pub fn current_mode(card: &Path, connector_id: u32) -> Option<CurrentMode> {
     #[cfg(any(
         target_arch = "x86",
@@ -281,11 +255,9 @@ mod tests {
 
     #[test]
     fn refresh_comes_from_timings_not_the_rounded_field() {
-        // CEA-861 1080p at 59.94 Hz: 148.35 MHz over 2200 × 1125.
         let m = mode(148_352, (1920, 2200), (1080, 1125));
         assert_eq!(exact_refresh(&m), Some(59.94));
 
-        // A Gigabyte M34WQ at 3440×1440 @ 144 Hz (amdgpu): 144.001 Hz exactly.
         let m = mode(772_420, (3440, 3600), (1440, 1490));
         let current = from_mode(&m).expect("a valid mode");
         assert_eq!((current.width, current.height), (3440, 1440));

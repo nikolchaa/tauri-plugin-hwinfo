@@ -1,11 +1,5 @@
-//! The Android framework services only Java can reach: battery and display.
-//!
-//! The Tauri runtime registers the JVM and the application context with
-//! `ndk-context` when the app starts, so these calls need no Kotlin layer and
-//! run from the scan's own worker thread. Every call is fallible: a missing
-//! method, a `null` result or a thrown exception becomes an `Err` the caller
-//! turns into a scan warning, and pending exceptions are cleared before the
-//! thread detaches.
+//! Battery and display state, which only the Java framework exposes, over JNI
+//! with the context the Tauri runtime registers. Every failure becomes a warning.
 
 #[cfg(feature = "battery")]
 use jni::objects::JString;
@@ -20,26 +14,20 @@ use crate::sys::DisplayNative;
 
 type JniResult<T> = jni::errors::Result<T>;
 
-/// Run `f` with a JNI environment attached to this thread and the
-/// application context.
 fn with_context<T>(f: impl FnOnce(&mut JNIEnv, &JObject) -> JniResult<T>) -> Result<T, String> {
-    // `android_context()` panics when nothing registered a context, which
-    // only happens outside a Tauri app (a bare `scan_blocking` binary).
+    // Panics when no runtime registered a context (a bare `scan_blocking` binary).
     let context = std::panic::catch_unwind(ndk_context::android_context)
         .map_err(|_| "no Android application context is registered".to_string())?;
     if context.vm().is_null() || context.context().is_null() {
         return Err("no Android application context is registered".into());
     }
 
-    // SAFETY: the pointer is the process's JavaVM, registered by the runtime
-    // and valid for the life of the process.
+    // SAFETY: the process's JavaVM, valid for its whole life.
     let vm = unsafe { JavaVM::from_raw(context.vm().cast()) }.map_err(|e| e.to_string())?;
     let mut env = vm
         .attach_current_thread()
         .map_err(|e| format!("could not attach to the JVM: {e}"))?;
-    // SAFETY: a global reference to the application context, held by the
-    // runtime for the life of the process. Wrapping it does not take
-    // ownership, so it is never deleted here.
+    // SAFETY: a global ref owned by the runtime; wrapping it does not take ownership.
     let app = unsafe { JObject::from_raw(context.context().cast()) };
 
     let result = env.with_local_frame(64, |env| f(env, &app));
@@ -100,7 +88,6 @@ fn system_service<'a>(
     .l()
 }
 
-/// Constants from `android.os.BatteryManager`.
 #[cfg(feature = "battery")]
 const STATUS_CHARGING: i32 = 2;
 #[cfg(feature = "battery")]
@@ -108,12 +95,8 @@ const STATUS_DISCHARGING: i32 = 3;
 #[cfg(feature = "battery")]
 const STATUS_FULL: i32 = 5;
 
-/// The device battery, from the sticky `ACTION_BATTERY_CHANGED` broadcast.
-///
-/// Fields Android does not publish to apps (design capacity, energy, pack
-/// vendor) stay `null`. The charge rate is left out too: `CURRENT_NOW` is in
-/// microamps on some devices and milliamps on others, with either sign
-/// convention, so it cannot be turned into watts reliably.
+/// Charge rate is left out: `CURRENT_NOW` is in µA on some devices and mA on
+/// others, with either sign, so it can't be turned into watts reliably.
 #[cfg(feature = "battery")]
 pub fn battery(sdk: Option<u32>) -> Result<Vec<Battery>, String> {
     with_context(|env, context| {
@@ -125,9 +108,7 @@ pub fn battery(sdk: Option<u32>) -> Result<Vec<Battery>, String> {
                 &[JValue::Object(&action)],
             )?
         };
-        // A null receiver only reads the last sticky broadcast; nothing is
-        // registered, so there is nothing to unregister. System broadcasts
-        // need no RECEIVER_EXPORTED flag, even from Android 14.
+        // A null receiver just reads the sticky broadcast; nothing to unregister.
         let intent = env
             .call_method(
                 context,
@@ -172,13 +153,11 @@ pub fn battery(sdk: Option<u32>) -> Result<Vec<Battery>, String> {
             STATUS_CHARGING => BatteryState::Charging,
             STATUS_DISCHARGING => BatteryState::Discharging,
             STATUS_FULL => BatteryState::Full,
-            // `NOT_CHARGING` (plugged in but held, e.g. by a charge limit)
-            // and `UNKNOWN` have no equivalent.
+            // NOT_CHARGING (held by a charge limit) has no equivalent.
             _ => BatteryState::Unknown,
         };
 
-        // `computeChargeTimeRemaining`, API 28: milliseconds, or -1 when the
-        // system has no estimate or the device is not charging.
+        // API 28. Milliseconds, or -1 without an estimate.
         let millis_to_full = if state == BatteryState::Charging && sdk.is_some_and(|v| v >= 28) {
             let manager = system_service(env, context, "batterymanager")?;
             if manager.is_null() {
@@ -217,7 +196,6 @@ pub fn battery(sdk: Option<u32>) -> Result<Vec<Battery>, String> {
 }
 
 #[cfg(feature = "battery")]
-/// Android's technology strings, spelt the way the desktop backends spell them.
 fn technology_name(raw: &str) -> String {
     match raw.to_ascii_lowercase().as_str() {
         "li-ion" | "liion" | "li ion" => "lithium-ion".into(),
@@ -228,14 +206,13 @@ fn technology_name(raw: &str) -> String {
     }
 }
 
-/// The built-in display: its current mode and refresh rate.
 pub fn display() -> Result<Option<DisplayNative>, String> {
     with_context(|env, context| {
         let manager = system_service(env, context, "display")?;
         if manager.is_null() {
             return Ok(None);
         }
-        // `Display.DEFAULT_DISPLAY` is 0: the device's own panel.
+        // DEFAULT_DISPLAY
         let display = env
             .call_method(
                 &manager,

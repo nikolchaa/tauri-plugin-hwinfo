@@ -17,17 +17,9 @@
 //! }
 //! ```
 //!
-//! Every probe is infallible from the caller's side: a source that cannot be
-//! read leaves its fields `None` and says why in [`ScanMeta::warnings`], so a
-//! partial answer always beats none.
-//!
-//! Scans default to [`ScanMode::Safe`], which reports hardware capabilities
-//! but no per-unit identifiers (serial numbers, MAC addresses, UUIDs,
-//! hostname). [`ScanMode::Unsafe`] includes them.
-//!
-//! [`DetailLevel`] sets how much effort a scan may spend. `Summary` reads only
-//! what is cheap: no process spawns, no firmware calls, nothing that wakes a
-//! sleeping GPU.
+//! Nothing fails outright: a source that can't be read leaves its fields `None`
+//! and says why in [`ScanMeta::warnings`]. [`ScanMode::Safe`] (the default) leaves
+//! out per-unit identifiers, and [`DetailLevel::Summary`] does only cheap reads.
 
 // This crate's public types *are* its contract, so an undocumented public item
 // is a documentation bug rather than a style nit.
@@ -44,13 +36,8 @@ use scan::Ctx;
 
 /// Scan the sections named in `options`, or all of them when none are named.
 ///
-/// Blocks the calling thread for the duration of the scan, which at
-/// [`DetailLevel::Full`] includes a CPU load sampling interval.
-///
-/// With no window system connection, the display section comes from the
-/// platform alone: `scaleFactor` reads `1.0`, and on Linux `positionX` /
-/// `positionY` read `0` and `isPrimary` reads `false`. Integrations that have
-/// a window system pass its monitors to [`scan_with_monitors`] instead.
+/// Blocks until done. Without a window system, displays report a `scaleFactor`
+/// of `1.0`; integrations that have one use [`scan_with_monitors`].
 pub fn scan_blocking(options: ScanOptions) -> SystemInfo {
     scan_with_monitors(options, Vec::new())
 }

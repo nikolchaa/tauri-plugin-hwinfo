@@ -17,12 +17,10 @@ exclude = ["/dist-js", "/guest-js", "/node_modules", "/target", "/.github"]
 
 [workspace]
 members = ["crates/hwinfo-core"]
-# Plain `cargo test` / `clippy` / `publish` at the root cover both crates.
 default-members = [".", "crates/hwinfo-core"]
 
 [dependencies]
-# Lockstep: the engine owns the data contract this plugin serves, so each
-# plugin release pins the engine release it was built and tested against.
+# Lockstep with the engine, which owns the data contract.
 hwinfo-core = { version = "=1.0.0", path = "crates/hwinfo-core", default-features = false }
 tauri = { version = "2.5.0" }
 serde = { version = "1.0", features = ["derive"] }

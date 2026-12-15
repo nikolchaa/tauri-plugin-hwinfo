@@ -1,8 +1,4 @@
-//! iOS backend.
-//!
-//! Identity and processor facts come from `sysctl`, the GPU from Metal, and
-//! the battery and screen from UIKit. Everything the app sandbox hides
-//! (drives, link speeds, serial numbers) stays `null` with a warning.
+//! iOS backend: sysctl for identity, Metal for the GPU, UIKit for battery and screen.
 
 use std::collections::HashMap;
 
@@ -18,10 +14,8 @@ use crate::scan::{to_mb, Ctx};
 
 mod uikit;
 
-/// The device's model identifier, e.g. `"iPhone16,1"`.
-///
-/// In the simulator `hw.machine` names the host Mac's architecture, and the
-/// simulated device is in the environment instead.
+/// e.g. `"iPhone16,1"`. In the simulator `hw.machine` is the host Mac's, so the
+/// simulated device comes from the environment.
 fn model_identifier() -> Option<String> {
     std::env::var("SIMULATOR_MODEL_IDENTIFIER")
         .ok()
@@ -55,12 +49,9 @@ pub fn gpus(ctx: &mut Ctx) -> Vec<Gpu> {
     };
 
     let mut gpu = blank_gpu("Apple Inc.".into(), device.name().to_string());
-    // Every iOS GPU is part of the SoC and shares its memory.
     gpu.kind = GpuKind::Integrated;
     gpu.api.metal = true;
-    // The memory Metal advises one app to keep resident: the useful share of
-    // unified memory. The selector arrived in iOS 16, so ask first rather
-    // than throw on older systems.
+    // `recommendedMaxWorkingSetSize` is iOS 16+.
     if device.respondsToSelector(sel!(recommendedMaxWorkingSetSize)) {
         gpu.shared_memory_mb =
             Some(to_mb(device.recommendedMaxWorkingSetSize())).filter(|&mb| mb > 0);
@@ -69,7 +60,6 @@ pub fn gpus(ctx: &mut Ctx) -> Vec<Gpu> {
 }
 
 pub fn memory(_ctx: &mut Ctx) -> MemoryNative {
-    // Unified memory in the SoC package: no slots and no modules to list.
     MemoryNative::default()
 }
 
@@ -106,7 +96,6 @@ pub fn batteries(ctx: &mut Ctx) -> Vec<Battery> {
 
 pub fn board(_ctx: &mut Ctx) -> Board {
     let identifier = model_identifier();
-    // The identifier names the form factor: "iPhone16,1", "iPad14,5".
     let kind = identifier.as_deref().and_then(|id| {
         if id.starts_with("iPad") {
             Some("Tablet".to_string())
@@ -119,8 +108,7 @@ pub fn board(_ctx: &mut Ctx) -> Board {
 
     Board {
         manufacturer: Some("Apple Inc.".into()),
-        // The internal board name, e.g. "D83AP". Meaningless in the simulator,
-        // where it describes the host Mac.
+        // e.g. "D83AP"; in the simulator it describes the host Mac.
         product: (!in_simulator())
             .then(|| sysctl::string("hw.model"))
             .flatten(),

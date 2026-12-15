@@ -26,21 +26,14 @@ pub struct Ctx {
     pub mode: ScanMode,
     pub detail: DetailLevel,
     warnings: Vec<String>,
-    /// Monitors handed in by the host's window system (the Tauri runtime, in
-    /// the plugin), since the collectors run off the main thread and cannot
-    /// reach the window system themselves on every platform.
+    /// Monitors from the host's window system, which the collectors can't reach.
     pub(crate) monitors: Vec<MonitorHint>,
     /// Output of helper processes, memoised for the life of one scan.
     probes: std::collections::HashMap<String, Result<String, String>>,
 }
 
-/// A monitor as the host's window system reports it.
-///
-/// Only a window system knows the DPI scale factor and the layout of the
-/// desktop, so integrations that have one (the Tauri plugin does) hand their
-/// monitor list in through [`crate::scan_with_monitors`]. The scan merges each
-/// hint with what the platform reports natively: refresh rate, EDID identity
-/// and physical size.
+/// A monitor as the host's window system reports it. Only a window system knows
+/// the scale factor and desktop layout; the scan merges in refresh rate and EDID.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct MonitorHint {
@@ -61,9 +54,7 @@ pub struct MonitorHint {
 }
 
 impl MonitorHint {
-    /// A monitor of `width` × `height` physical pixels at the desktop origin,
-    /// with no name, a scale factor of `1.0` and not primary. Set the other
-    /// fields directly.
+    /// A `width` × `height` monitor at the origin, unnamed, scale `1.0`, not primary.
     pub fn new(width: u32, height: u32) -> Self {
         Self {
             name: None,

@@ -31,9 +31,6 @@ mod commands;
 mod error;
 
 pub use error::{Error, Result};
-/// The data contract and the detection engine. Everything detection-related
-/// lives in [`hwinfo_core`]; this crate adds the Tauri commands, permissions
-/// and the window system's monitor list on top.
 pub use hwinfo_core::*;
 
 /// Configures the plugin before it is registered.
@@ -89,16 +86,8 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
     Builder::new().build()
 }
 
-/// Run a scan without a Tauri application: [`hwinfo_core::scan_blocking`].
-///
-/// Useful for build scripts and tests inside a Tauri project. A program with
-/// no Tauri in it should depend on [`hwinfo_core`] directly and skip the
-/// Tauri dependency tree.
-///
-/// Every section is what the plugin returns, except that `display` comes from
-/// the platform backend alone: with no window system connection `scaleFactor`
-/// reads `1.0`, and on Linux `positionX` / `positionY` read `0` and
-/// `isPrimary` reads `false`.
+/// [`hwinfo_core::scan_blocking`]. Programs without Tauri should depend on
+/// `hwinfo-core` directly.
 ///
 /// The [`Builder::allow_unsafe_scan`] gate does not apply here - it exists to
 /// stop a *frontend* from requesting identifiers, and Rust callers are already

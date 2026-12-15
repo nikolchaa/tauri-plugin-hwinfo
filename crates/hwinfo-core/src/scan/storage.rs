@@ -50,8 +50,7 @@ pub fn collect(ctx: &mut Ctx) -> Storage {
     Storage { disks, volumes }
 }
 
-/// Android mounts every system module (`/apex/...`) and a dozen sizeless
-/// pseudo-filesystems; none of them is storage an app can use.
+/// Android mounts every system module under `/apex` and many sizeless pseudo-filesystems.
 fn listed(mount_point: &str, total: u64) -> bool {
     if cfg!(target_os = "android") {
         total > 0

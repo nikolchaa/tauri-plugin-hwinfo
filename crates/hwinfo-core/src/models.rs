@@ -331,10 +331,8 @@ pub enum GpuKind {
     Virtual,
     /// A software rasteriser presenting itself as a GPU (llvmpipe, WARP).
     Cpu,
-    /// Not established. Below [`DetailLevel::Capabilities`] Vulkan is not
-    /// probed, and only some platforms can tell from cheaper sources (on
-    /// Linux: Intel's reserved address, the `amdgpu` sysfs files and the
-    /// proprietary NVIDIA driver).
+    /// Not established. Below [`DetailLevel::Capabilities`] only some platforms
+    /// can tell without Vulkan.
     #[default]
     Unknown,
 }
@@ -883,10 +881,8 @@ mod tests {
     use super::*;
     use serde_json::{json, Value};
 
-    /// Serialises every variant of an enum. The `match` has no wildcard arm,
-    /// so adding a variant stops this compiling until it is listed. It lives
-    /// here rather than in `tests/` because outside the crate
-    /// `#[non_exhaustive]` forces a wildcard arm, which would defeat it.
+    /// No wildcard arm, so a new variant won't compile until it's listed. Lives here
+    /// because outside the crate `#[non_exhaustive]` forces a wildcard.
     macro_rules! variants {
         ($ty:ident: $($variant:ident),+ $(,)?) => {{
             let _exhaustive = |value: $ty| match value {
@@ -908,9 +904,7 @@ mod tests {
             "DiskKind": variants!(DiskKind: Hdd, Ssd, Unknown),
             "BatteryState": variants!(BatteryState: Charging, Discharging, Empty, Full, Unknown),
         });
-        // The fixtures live at the repository root, beside the TypeScript
-        // check that shares them; a copy of the crate unpacked from crates.io
-        // has no repository around it.
+        // The fixtures live at the repo root, so a crates.io copy has none.
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../tests/contract/enums.json"

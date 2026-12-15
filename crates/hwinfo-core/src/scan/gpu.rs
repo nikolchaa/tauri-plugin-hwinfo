@@ -322,7 +322,6 @@ fn nvidia_cuda_version() -> Option<String> {
     clean(after.split_whitespace().next()?)
 }
 
-// Android names its GPU only through Vulkan.
 #[cfg_attr(all(not(feature = "vulkan"), target_os = "android"), allow(dead_code))]
 pub(crate) fn blank_gpu(manufacturer: String, model: String) -> Gpu {
     Gpu {

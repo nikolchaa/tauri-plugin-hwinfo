@@ -477,12 +477,8 @@ fn pci_class_gpus(known: &std::collections::HashSet<String>) -> Vec<Gpu> {
     gpus
 }
 
-/// What class of adapter this is, from sysfs alone.
-///
-/// Opening the adapter's DRM node would answer more, but it also wakes a
-/// runtime-suspended discrete GPU, so this goes by what the kernel publishes
-/// and answers `Unknown` rather than guess. Vulkan, probed from
-/// `capabilities` up, asks the driver directly and overrides this.
+/// Adapter class from sysfs alone: opening the DRM node would wake a suspended
+/// dGPU. Vulkan overrides this from `capabilities` up.
 fn gpu_kind(vendor_id: u32, pci_bus: Option<&str>, driver: Option<&str>, device: &Path) -> GpuKind {
     let has = |name: &str| device.join(name).exists();
     let first_hwmon = || {
@@ -504,18 +500,8 @@ fn gpu_kind(vendor_id: u32, pci_bus: Option<&str>, driver: Option<&str>, device:
     )
 }
 
-/// The decision behind [`gpu_kind`], separated from the filesystem.
-///
-/// - Hypervisor vendors present virtual adapters.
-/// - Intel reserves `0000:00:02.0` for its integrated graphics; Arc and the
-///   other discrete parts sit behind a root port.
-/// - `amdgpu` hides `board_info` on APUs and only on APUs
-///   (`amdgpu_board_attrs_is_visible`), and publishes the northbridge voltage
-///   `in1_input` on APUs only (`hwmon_attributes_visible`). Kernels that
-///   predate `board_info` and APUs without that sensor stay `Unknown`.
-/// - Every adapter the proprietary `nvidia` driver supports is discrete.
-///   Under `nouveau`, old chipset-integrated GeForces are possible, so it
-///   stays `Unknown`.
+/// Intel's iGPU is always `00:02.0`. amdgpu shows `board_info` only on dGPUs and
+/// `in1_input` (vddnb) only on APUs. Anything else stays `Unknown`.
 fn classify_gpu(
     vendor_id: u32,
     pci_bus: Option<&str>,
@@ -1032,8 +1018,7 @@ pub fn displays(ctx: &mut Ctx) -> Vec<DisplayNative> {
             }
 
             let raw_name = entry.file_name().to_string_lossy().into_owned();
-            // `card1-eDP-1` → `card1` + `eDP-1`, the second being how the
-            // compositor and Tauri name the same output.
+            // `card1-eDP-1` is the output the compositor calls `eDP-1`.
             let (card, connector) = match raw_name.split_once('-') {
                 Some((card, rest)) => (Some(card.to_string()), rest.to_string()),
                 None => (None, raw_name),
@@ -1061,13 +1046,10 @@ pub fn displays(ctx: &mut Ctx) -> Vec<DisplayNative> {
                 edid::apply(&bytes, &mut display);
             }
 
-            // The mode in use is only known to the CRTC driving the output.
-            // Ask only for outputs that are lit: their adapter is awake, and
-            // a connected-but-disabled output has no CRTC to ask.
+            // Only lit outputs: their GPU is awake, and a disabled one has no CRTC.
             let lit = read_trimmed(path.join("enabled")).as_deref() == Some("enabled");
             if lit {
-                // Older kernels do not publish `connector_id` in sysfs; their
-                // outputs are counted as unread.
+                // Older kernels lack `connector_id`.
                 let connector_id =
                     read_trimmed(path.join("connector_id")).and_then(|v| v.parse::<u32>().ok());
                 let mode = card.zip(connector_id).and_then(|(card, id)| {
@@ -1172,15 +1154,8 @@ fn parse_us_date(raw: &str) -> Option<String> {
 
 /// The EFI `SecureBoot` variable: a four-byte attribute header then one byte of
 /// value.
-/// Whether UEFI Secure Boot is on.
-///
-/// The `SecureBoot` EFI variable is the obvious source, but efivarfs does not
-/// cache variable contents: every read is a UEFI runtime-services call, and
-/// on some firmware one in a few dozen of those stalls for about a second. On
-/// x86 the kernel's EFI stub already asked the firmware at boot and recorded
-/// the answer in `boot_params`, which is world-readable and free to read. The
-/// variable itself is only consulted at `full`, where the scan has already
-/// accepted slow probes.
+/// The `SecureBoot` efivar is a firmware call that sometimes stalls for a second,
+/// so x86 uses the copy the EFI stub left in `boot_params`; the efivar only at `full`.
 fn secure_boot(ctx: &Ctx) -> Option<bool> {
     if let Some(enabled) = secure_boot_from_boot_params() {
         return Some(enabled);
@@ -1210,8 +1185,7 @@ fn secure_boot_from_boot_params() -> Option<bool> {
     None
 }
 
-/// `enum efi_secureboot_mode` from `include/linux/efi.h`. `unset` (booted
-/// without the EFI stub, or legacy BIOS) and `unknown` say nothing.
+/// `enum efi_secureboot_mode` (`include/linux/efi.h`).
 #[cfg_attr(
     not(any(target_arch = "x86", target_arch = "x86_64")),
     allow(dead_code)
@@ -1399,16 +1373,12 @@ mod tests {
 
     #[test]
     fn gpu_kind_follows_what_sysfs_publishes() {
-        // RX 6950 XT: amdgpu publishes `board_info` for discrete boards.
         let rx = classify_gpu(0x1002, Some("0000:09:00.0"), Some("amdgpu"), true, false);
         assert_eq!(rx, GpuKind::Discrete);
-        // An APU: no `board_info`, northbridge voltage present.
         let apu = classify_gpu(0x1002, Some("0000:05:00.0"), Some("amdgpu"), false, true);
         assert_eq!(apu, GpuKind::Integrated);
-        // Neither signal (an older kernel, or an APU with no vddnb): no guess.
         let bare = classify_gpu(0x1002, Some("0000:03:00.0"), Some("amdgpu"), false, false);
         assert_eq!(bare, GpuKind::Unknown);
-        // Radeon cards under the old `radeon` driver publish neither file.
         let radeon = classify_gpu(0x1002, Some("0000:01:00.0"), Some("radeon"), false, false);
         assert_eq!(radeon, GpuKind::Unknown);
 
@@ -1430,7 +1400,6 @@ mod tests {
             false,
         );
         assert_eq!(virtio, GpuKind::Virtual);
-        // Unbound adapters still get the vendor and address rules.
         assert_eq!(
             classify_gpu(0x15AD, None, None, false, false),
             GpuKind::Virtual

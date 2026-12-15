@@ -111,6 +111,5 @@ fn fixtures_fill_every_field() {
     }
 }
 
-// Every enum variant is checked against `enums.json` by a unit test in
-// `src/models.rs`: outside the crate `#[non_exhaustive]` forbids the
-// wildcard-free `match` that check relies on.
+// Enum variants are checked in `crates/hwinfo-core/src/models.rs`, where
+// `#[non_exhaustive]` doesn't force a wildcard arm.
