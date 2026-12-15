@@ -49,16 +49,11 @@ pub fn collect(ctx: &mut Ctx) -> Storage {
     Storage { disks, volumes }
 }
 
-/// Where each mount point's filesystem identity comes from.
 enum FilesystemIds {
-    /// Linux and Android: the superblock device of each mount, from
-    /// `/proc/self/mountinfo`. `sysinfo`'s `Disk::id` is `st_dev` there, which
-    /// btrfs makes different for every subvolume of the same filesystem, so it
-    /// would split exactly the mounts this field exists to group.
+    // Not `Disk::id` on Linux: that's `st_dev`, which btrfs makes different
+    // for every subvolume of the same filesystem.
     #[cfg_attr(not(any(target_os = "linux", target_os = "android")), allow(dead_code))]
     MountInfo(std::collections::HashMap<String, String>),
-    /// Elsewhere `Disk::id` is the right key: the device ID of the mounted
-    /// filesystem on macOS and iOS, the volume serial number on Windows.
     #[cfg_attr(any(target_os = "linux", target_os = "android"), allow(dead_code))]
     DiskId,
 }
@@ -90,11 +85,7 @@ impl FilesystemIds {
     }
 }
 
-/// Mount point → superblock device (`"0:38"`), one entry per mount point.
-///
-/// Each `/proc/self/mountinfo` line reads `id parent major:minor root
-/// mount-point options ...`. Where mounts are stacked on the same point the
-/// last line is the visible one, so later lines win.
+/// Mount point → superblock device. Stacked mounts: the last line is the visible one.
 #[cfg_attr(
     not(any(target_os = "linux", target_os = "android", test)),
     allow(dead_code)
@@ -112,8 +103,7 @@ fn mountinfo_devices(text: &str) -> std::collections::HashMap<String, String> {
         .collect()
 }
 
-/// Undo the kernel's octal escaping of space, tab, newline and backslash
-/// (`\040`, `\011`, `\012`, `\134`) in mount paths.
+/// Undo the kernel's octal escapes (`\040` for a space) in mount paths.
 #[cfg_attr(
     not(any(target_os = "linux", target_os = "android", test)),
     allow(dead_code)
@@ -147,8 +137,6 @@ fn unescape_mount_path(raw: &str) -> String {
 mod tests {
     use super::*;
 
-    // Abridged from a Fedora machine: `/` and `/home` are subvolumes of one
-    // btrfs filesystem, `/boot` is a separate ext4 partition.
     const FEDORA: &str = "\
 65 1 0:38 /root / rw,relatime shared:1 - btrfs /dev/nvme1n1p3 rw,subvol=/root
 93 65 0:38 /home /home rw,relatime shared:47 - btrfs /dev/nvme1n1p3 rw,subvol=/home
@@ -179,7 +167,6 @@ mod tests {
     fn escaped_mount_paths_are_decoded() {
         assert_eq!(unescape_mount_path("/media/My\\040Disk"), "/media/My Disk");
         assert_eq!(unescape_mount_path("/a\\011b\\134c"), "/a\tb\\c");
-        // Not an escape: fewer than three octal digits follow.
         assert_eq!(unescape_mount_path("/odd\\04"), "/odd\\04");
     }
 

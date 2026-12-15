@@ -327,7 +327,6 @@ fn drm_gpus(ctx: &mut Ctx) -> Vec<Gpu> {
 /// 10de  NVIDIA Corporation
 /// \t2820  AD107M [GeForce RTX 4060 Max-Q]
 /// ```
-/// The name an adapter is sold under, where a database knows it.
 fn gpu_model_name(vendor_id: u32, device_id: u32, revision: Option<u32>) -> Option<String> {
     let marketing = (vendor_id == 0x1002)
         .then(|| revision.and_then(|rev| amdgpu_marketing_name(device_id, rev)))
@@ -335,18 +334,12 @@ fn gpu_model_name(vendor_id: u32, device_id: u32, revision: Option<u32>) -> Opti
     marketing.or_else(|| pci_device_name(vendor_id, device_id))
 }
 
-/// AMD's own product name, from the table libdrm ships for `amdgpu`.
-///
-/// `pci.ids` names the silicon (`"Navi 21 [Radeon RX 6950 XT]"`), and one
-/// device ID often covers several products told apart only by revision.
-/// `amdgpu.ids` is keyed by both, so it names the exact card
-/// (`"AMD Radeon RX 6950 XT"`). Only an exact device-and-revision match is
-/// used; anything else falls back to `pci.ids` rather than guessing.
+/// AMD's product name from libdrm's `amdgpu.ids`. One device ID can be several
+/// cards told apart only by revision, so only an exact match counts.
 fn amdgpu_marketing_name(device_id: u32, revision: u32) -> Option<String> {
     const TABLES: [&str; 3] = [
         "/usr/share/libdrm/amdgpu.ids",
         "/usr/local/share/libdrm/amdgpu.ids",
-        // NixOS exposes packages only through the current system profile.
         "/run/current-system/sw/share/libdrm/amdgpu.ids",
     ];
     let contents = TABLES
@@ -355,8 +348,6 @@ fn amdgpu_marketing_name(device_id: u32, revision: u32) -> Option<String> {
     amdgpu_ids_lookup(&contents, device_id, revision)
 }
 
-/// One `amdgpu.ids` row is the device ID and revision in hex, then the
-/// product name, each separated by a comma and a tab.
 fn amdgpu_ids_lookup(table: &str, device_id: u32, revision: u32) -> Option<String> {
     table
         .lines()
@@ -1448,7 +1439,6 @@ mod tests {
 
     #[test]
     fn amdgpu_names_need_the_exact_revision() {
-        // Abridged from libdrm 2.4.134.
         let table = "\
 # List of AMDGPU IDs
 #
@@ -1464,7 +1454,6 @@ mod tests {
             amdgpu_ids_lookup(table, 0x73A5, 0xC0).as_deref(),
             Some("AMD Radeon RX 6950 XT")
         );
-        // One device ID, two products: only the revision tells them apart.
         assert_eq!(
             amdgpu_ids_lookup(table, 0x73BF, 0xC1).as_deref(),
             Some("AMD Radeon RX 6800 XT")
