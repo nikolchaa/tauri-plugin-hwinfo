@@ -5,6 +5,15 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- Linux GPU names that come from `pci.ids` are found by bisecting the file
+  instead of reading all 1.5 MB of it. Intel and most virtual adapters sit
+  near its end, so the lookup took 2 to 3 ms on those machines; it now takes
+  0.04 to 0.4 ms, and AMD and NVIDIA lookups about 0.1 ms.
+
 ## [1.1.0]
 
 The detection engine as a crate of its own, a way to group mounts that share

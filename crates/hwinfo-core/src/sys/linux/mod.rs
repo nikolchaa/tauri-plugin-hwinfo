@@ -379,41 +379,173 @@ fn pci_device_name(vendor_id: u32, device_id: u32) -> Option<String> {
         "/run/current-system/sw/share/hwdata/pci.ids",
     ];
 
-    let contents = DATABASES
+    let file = DATABASES
         .iter()
-        .find_map(|path| std::fs::read_to_string(path).ok())?;
+        .find_map(|path| std::fs::File::open(path).ok())?;
+    pci_ids_lookup(&file, vendor_id, device_id)
+}
 
-    let vendor_prefix = format!("{vendor_id:04x}");
-    let device_prefix = format!("{device_id:04x}");
-    let mut in_vendor = false;
-
-    for line in contents.lines() {
-        if line.starts_with('#') || line.trim().is_empty() {
-            continue;
-        }
-        // Sub-vendor entries are indented twice and are not wanted here.
-        if line.starts_with("\t\t") {
-            continue;
-        }
-
-        if let Some(entry) = line.strip_prefix('\t') {
-            if !in_vendor {
-                continue;
-            }
-            if let Some(name) = entry.strip_prefix(&device_prefix) {
-                return clean(name);
-            }
-            continue;
-        }
-
-        // A new unindented line ends the vendor block we were in.
-        if in_vendor {
+/// The database is 1.5 MB and sorted by vendor ID, and Intel and most virtual
+/// adapters sit near its end, so reading it front to back costs milliseconds.
+/// Bisecting on vendor lines and then walking only the vendor's own block
+/// touches a handful of pages.
+fn pci_ids_lookup(file: &std::fs::File, vendor_id: u32, device_id: u32) -> Option<String> {
+    // A vendor line is four hex digits and two spaces; devices are indented,
+    // and the class list at the end starts with `C `.
+    let vendor_at = |line: &[u8]| -> Option<u32> {
+        if line.len() < 6 || &line[4..6] != b"  " {
             return None;
         }
-        in_vendor = line.starts_with(&vendor_prefix);
+        u32::from_str_radix(std::str::from_utf8(&line[..4]).ok()?, 16).ok()
+    };
+    // A probe that lands inside a long block (Intel's runs to 400 KB) reads
+    // to its end. The search then moves down within that block, so a probe
+    // that reaches the start of the previous scan reuses its answer.
+    let mut seen: Option<(u64, u64, u32)> = None;
+    let mut next_vendor = |pos: u64| {
+        let mut lines = IdsLines::at(file, pos);
+        while let Some((at, line)) = lines.next_at() {
+            if let Some((_, found, id)) = seen.filter(|&(from, ..)| pos <= from && at >= from) {
+                seen = Some((pos, found, id));
+                return Some((found, id));
+            }
+            if let Some(id) = vendor_at(line) {
+                seen = Some((pos, at, id));
+                return Some((at, id));
+            }
+        }
+        None
+    };
+
+    let len = file.metadata().ok()?.len();
+    let (mut lo, mut hi, mut next_block) = (0, len, len);
+    while hi - lo > 4096 {
+        let mid = lo + (hi - lo) / 2;
+        match next_vendor(mid) {
+            Some((_, id)) if id <= vendor_id => lo = mid,
+            found => (hi, next_block) = (mid, found.map_or(len, |(at, _)| at)),
+        }
     }
 
+    let mut lines = IdsLines::at(file, lo);
+    loop {
+        let line = lines.next()?;
+        match vendor_at(line) {
+            Some(id) if id == vendor_id => break,
+            Some(id) if id > vendor_id => return None,
+            None if line.starts_with(b"C ") => return None,
+            _ => {}
+        }
+    }
+
+    // Devices are sorted within a vendor as well. Once the walk passes `hi`
+    // without leaving the block, the block runs to `next_block`, and a long
+    // one (Intel again) is bisected on the first device line of a page.
+    let device = format!("\t{device_id:04x}  ");
+    let device_at = |line: &[u8]| -> Option<u32> {
+        let id = line.strip_prefix(b"\t")?.get(..4)?;
+        u32::from_str_radix(std::str::from_utf8(id).ok()?, 16).ok()
+    };
+    let below = |pos: u64| {
+        let mut lines = IdsLines::at(file, pos);
+        while let Some(line) = lines.next() {
+            if vendor_at(line).is_some() || line.starts_with(b"C ") {
+                return false;
+            }
+            if let Some(id) = device_at(line) {
+                return id < device_id;
+            }
+        }
+        false
+    };
+    let mut bisected = false;
+    while let Some((at, line)) = lines.next_at() {
+        if vendor_at(line).is_some() || line.starts_with(b"C ") {
+            return None;
+        }
+        if let Some(name) = line.strip_prefix(device.as_bytes()) {
+            return clean(String::from_utf8_lossy(name));
+        }
+        if !bisected && at >= hi && next_block - at > 16 * 1024 {
+            let (mut lo, mut hi) = (at, next_block);
+            while hi - lo > 4096 {
+                let mid = lo + (hi - lo) / 2;
+                if below(mid) {
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
+            }
+            lines = IdsLines::at(file, lo);
+            bisected = true;
+        }
+    }
     None
+}
+
+/// Lines of a file from an arbitrary offset, skipping the partial first line.
+struct IdsLines<'a> {
+    file: &'a std::fs::File,
+    /// File offset of `buf[end]`, where the next read lands.
+    offset: u64,
+    buf: Vec<u8>,
+    start: usize,
+    end: usize,
+    eof: bool,
+}
+
+impl<'a> IdsLines<'a> {
+    fn at(file: &'a std::fs::File, offset: u64) -> Self {
+        let mut lines = IdsLines {
+            file,
+            offset,
+            // Probes usually find what they need in the first page; walks
+            // through a long block grow the buffer as they go.
+            buf: vec![0; 4096],
+            start: 0,
+            end: 0,
+            eof: false,
+        };
+        if offset > 0 {
+            lines.next();
+        }
+        lines
+    }
+
+    fn next(&mut self) -> Option<&[u8]> {
+        self.next_at().map(|(_, line)| line)
+    }
+
+    /// The next line and the file offset it starts at.
+    fn next_at(&mut self) -> Option<(u64, &[u8])> {
+        use std::os::unix::fs::FileExt;
+        loop {
+            let base = self.offset - self.end as u64;
+            if let Some(len) = memchr::memchr(b'\n', &self.buf[self.start..self.end]) {
+                let range = self.start..self.start + len;
+                self.start += len + 1;
+                return Some((base + range.start as u64, &self.buf[range]));
+            }
+            if self.eof {
+                let range = self.start..self.end;
+                self.start = self.end;
+                return (!range.is_empty()).then(|| (base + range.start as u64, &self.buf[range]));
+            }
+            self.buf.copy_within(self.start..self.end, 0);
+            self.end -= self.start;
+            self.start = 0;
+            if self.end == self.buf.len() || self.buf.len() < 64 * 1024 {
+                self.buf.resize(self.buf.len() * 2, 0);
+            }
+            let n = self
+                .file
+                .read_at(&mut self.buf[self.end..], self.offset)
+                .unwrap_or(0);
+            self.end += n;
+            self.offset += n as u64;
+            self.eof = n == 0;
+        }
+    }
 }
 
 /// Sweep the PCI bus for display-class adapters the DRM sweep missed.
@@ -1499,5 +1631,60 @@ mod tests {
             pci_address(0x0001, ((0x2a << 8) | (0x10 << 3) | 0x3) as u64),
             "0001:2a:10.3"
         );
+    }
+}
+
+#[cfg(test)]
+mod pci_ids_tests {
+    /// The plain front-to-back scan the bisecting lookup replaced.
+    fn scan(text: &str, vendor_id: u32, device_id: u32) -> Option<String> {
+        let vendor = format!("{vendor_id:04x}  ");
+        let device = format!("\t{device_id:04x}  ");
+        let mut in_vendor = false;
+        for line in text.lines() {
+            if line.starts_with('#') || line.is_empty() || line.starts_with("\t\t") {
+                continue;
+            }
+            if line.starts_with('\t') {
+                if in_vendor {
+                    if let Some(name) = line.strip_prefix(&device) {
+                        return super::clean(name);
+                    }
+                }
+            } else if in_vendor {
+                return None;
+            } else {
+                in_vendor = line.starts_with(&vendor);
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn bisecting_matches_a_full_scan() {
+        let path = "/usr/share/hwdata/pci.ids";
+        let Ok(text) = std::fs::read_to_string(path) else {
+            return;
+        };
+        let file = std::fs::File::open(path).unwrap();
+        let mut vendor = 0;
+        let mut cases = vec![(0, 0), (0xffff, 0xffff), (0x8086, 0xfffe), (0x1234, 0x1111)];
+        for (i, line) in text.lines().enumerate() {
+            let hex = |s: &str| u32::from_str_radix(s.get(..4)?, 16).ok();
+            if line.get(4..6) == Some("  ") {
+                vendor = hex(line).unwrap_or(vendor);
+            } else if let Some(rest) = line.strip_prefix('\t').filter(|_| i % 61 == 0) {
+                if let Some(device) = hex(rest).filter(|_| rest.get(4..6) == Some("  ")) {
+                    cases.push((vendor, device));
+                }
+            }
+        }
+        for (v, d) in cases {
+            assert_eq!(
+                super::pci_ids_lookup(&file, v, d),
+                scan(&text, v, d),
+                "{v:04x}:{d:04x}"
+            );
+        }
     }
 }
