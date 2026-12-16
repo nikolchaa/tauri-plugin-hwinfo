@@ -73,10 +73,17 @@ jobs:
         with:
           ref: ${{ inputs.branch || github.ref }}
 
+      # Plain rustup, which every runner image ships. The setup action pulls a
+      # newer bash from Homebrew, which has no bottles for Intel macOS any more
+      # and builds it from source for twenty minutes.
       - name: Set up Rust toolchain
-        uses: actions-rust-lang/setup-rust-toolchain@v1
-        with:
-          toolchain: stable
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy --no-self-update
+          rustup default stable
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
 
       # Same package cache as ci.yml, keyed per Ubuntu image.
       - name: Identify runner image
