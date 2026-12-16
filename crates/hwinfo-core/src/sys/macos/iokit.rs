@@ -61,7 +61,7 @@ struct Cf(CFTypeRef);
 
 impl Cf {
     fn new(object: CFTypeRef) -> Option<Self> {
-        (!object.is_null()).then_some(Self(object))
+        (!object.is_null()).then(|| Self(object))
     }
 
     fn key(name: &CStr) -> Option<Self> {
