@@ -161,6 +161,9 @@ pub fn network(ctx: &mut Ctx) -> std::collections::HashMap<String, NetNative> {
     imp::network(ctx)
 }
 
+#[cfg(target_os = "macos")]
+pub use self::macos::volumes;
+
 pub fn displays(ctx: &mut Ctx) -> Vec<DisplayNative> {
     imp::displays(ctx)
 }

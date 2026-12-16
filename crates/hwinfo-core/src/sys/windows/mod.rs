@@ -750,7 +750,7 @@ pub fn os(_ctx: &mut Ctx) -> OsNative {
     };
 
     OsNative {
-        version: None,
+        version: os_version(),
         build,
         edition: registry::current_version("EditionID"),
         codename: registry::current_version("DisplayVersion"),
@@ -762,6 +762,22 @@ pub fn os(_ctx: &mut Ctx) -> OsNative {
         machine_id: registry::machine_guid(),
         user: user_name(),
     }
+}
+
+/// `10.0.26100`, as `os_info` would put it, without loading it.
+fn os_version() -> Option<String> {
+    use windows::Wdk::System::SystemServices::RtlGetVersion;
+    use windows::Win32::System::SystemInformation::OSVERSIONINFOW;
+
+    let mut info = OSVERSIONINFOW {
+        dwOSVersionInfoSize: std::mem::size_of::<OSVERSIONINFOW>() as u32,
+        ..Default::default()
+    };
+    unsafe { RtlGetVersion(&mut info) }.ok().ok()?;
+    Some(format!(
+        "{}.{}.{}",
+        info.dwMajorVersion, info.dwMinorVersion, info.dwBuildNumber
+    ))
 }
 
 /// `DOMAIN\user`, the form `Win32_ComputerSystem` reports.

@@ -8,7 +8,7 @@ use crate::scan::clean;
 use crate::scan::gpu::blank_gpu;
 use crate::sys::pci_vendor_name;
 
-type CFTypeRef = *const c_void;
+pub type CFTypeRef = *const c_void;
 type IoObject = u32;
 
 const UTF8: u32 = 0x0800_0100;
@@ -62,6 +62,8 @@ extern "C" {
     fn CFDataGetBytePtr(data: CFTypeRef) -> *const u8;
     fn CFStringGetCString(text: CFTypeRef, buffer: *mut c_char, size: isize, encoding: u32) -> u8;
     fn CFNumberGetValue(number: CFTypeRef, kind: isize, value: *mut c_void) -> u8;
+    fn CFBooleanGetTypeID() -> usize;
+    fn CFBooleanGetValue(boolean: CFTypeRef) -> u8;
 }
 
 pub struct Cf(CFTypeRef);
@@ -80,17 +82,40 @@ impl Cf {
     }
 
     fn value(&self, key: &Cf) -> Option<Cf> {
+        self.lookup(key.0)
+    }
+
+    pub fn lookup(&self, key: CFTypeRef) -> Option<Cf> {
         unsafe {
             if CFGetTypeID(self.0) != CFDictionaryGetTypeID() {
                 return None;
             }
-            let value = CFDictionaryGetValue(self.0, key.0);
+            let value = CFDictionaryGetValue(self.0, key);
             (!value.is_null()).then(|| Cf(CFRetain(value)))
         }
     }
 
+    pub fn flag(&self) -> Option<bool> {
+        unsafe {
+            (CFGetTypeID(self.0) == CFBooleanGetTypeID()).then(|| CFBooleanGetValue(self.0) != 0)
+        }
+    }
+
+    pub fn as_ptr(&self) -> CFTypeRef {
+        self.0
+    }
+
+    /// Takes ownership of a reference the caller was given.
+    pub fn owned(object: CFTypeRef) -> Option<Self> {
+        Self::new(object)
+    }
+
     fn array(items: &[&Cf]) -> Option<Cf> {
         let raw: Vec<CFTypeRef> = items.iter().map(|c| c.0).collect();
+        Self::array_of(&raw)
+    }
+
+    pub fn array_of(raw: &[CFTypeRef]) -> Option<Cf> {
         Self::new(unsafe {
             CFArrayCreate(
                 std::ptr::null(),

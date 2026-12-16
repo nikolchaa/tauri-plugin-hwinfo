@@ -15,6 +15,25 @@ pub fn collect(ctx: &mut Ctx) -> Storage {
         }
     }
 
+    #[cfg(target_os = "macos")]
+    if let Some(mounted) = sys::volumes::list() {
+        let volumes = mounted
+            .into_iter()
+            .map(|v| Volume {
+                filesystem_id: v.device.map(|id| format!("{id:x}")),
+                name: v.name.and_then(clean),
+                file_system: clean(&v.file_system),
+                total_mb: to_mb(v.total),
+                available_mb: to_mb(v.available),
+                used_mb: to_mb(v.total.saturating_sub(v.available)),
+                is_removable: v.is_removable,
+                is_read_only: v.is_read_only,
+                mount_point: v.mount_point,
+            })
+            .collect();
+        return Storage { disks, volumes };
+    }
+
     // Media kind and I/O counters cost a device query per volume and go unused.
     let mounted =
         match Disks::new_with_refreshed_list_specifics(DiskRefreshKind::nothing().with_storage()) {

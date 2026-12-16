@@ -29,6 +29,7 @@ use crate::scan::{clean, clean_opt, to_mb, Ctx};
 
 mod display;
 mod iokit;
+pub mod volumes;
 use super::sysctl;
 
 // ---------------------------------------------------------------------------

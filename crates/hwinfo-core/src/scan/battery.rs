@@ -41,6 +41,12 @@ pub fn collect(ctx: &mut Ctx) -> Vec<Battery> {
     };
     use starship_battery::{Manager, State};
 
+    // Enumerating battery devices costs milliseconds; a desktop has none.
+    #[cfg(target_os = "windows")]
+    if no_system_battery() {
+        return Vec::new();
+    }
+
     let manager = match Manager::new() {
         Ok(m) => m,
         Err(e) => {
@@ -102,4 +108,13 @@ pub fn collect(ctx: &mut Ctx) -> Vec<Battery> {
     }
 
     out
+}
+
+#[cfg(all(feature = "battery", target_os = "windows"))]
+fn no_system_battery() -> bool {
+    use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+
+    let mut status = SYSTEM_POWER_STATUS::default();
+    const NO_BATTERY: u8 = 128;
+    unsafe { GetSystemPowerStatus(&mut status) }.is_ok() && status.BatteryFlag == NO_BATTERY
 }
