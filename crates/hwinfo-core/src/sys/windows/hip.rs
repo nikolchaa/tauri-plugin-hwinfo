@@ -31,13 +31,24 @@ pub fn runtime(root: Option<&Path>) -> Option<&'static Runtime> {
 }
 
 fn load(root: Option<&Path>) -> Option<Runtime> {
-    let names = ["amdhip64_7.dll", "amdhip64_6.dll", "amdhip64.dll"];
-    let candidates = root
+    let system = std::env::var_os("SystemRoot").map(|r| Path::new(&r).join("System32"));
+    let mut candidates: Vec<(u32, std::path::PathBuf)> = root
+        .map(|r| r.join("bin"))
         .into_iter()
-        .flat_map(|r| names.iter().map(move |n| r.join("bin").join(n)))
-        .chain(names.iter().map(|n| Path::new(n).to_path_buf()));
+        .chain(system)
+        .filter_map(|dir| std::fs::read_dir(dir).ok())
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+            let major = major_of(&name)?;
+            Some((major, entry.path()))
+        })
+        .collect();
+    // Newest runtime first; the SDK's copy before the driver's.
+    candidates.sort_by_key(|c| std::cmp::Reverse(c.0));
 
-    let module = candidates.into_iter().find_map(|path| {
+    let module = candidates.into_iter().find_map(|(_, path)| {
         let wide: Vec<u16> = path
             .as_os_str()
             .to_string_lossy()
@@ -89,6 +100,15 @@ fn load(root: Option<&Path>) -> Option<Runtime> {
     }
 }
 
+/// `amdhip64_10.dll` → 10; the unsuffixed `amdhip64.dll` sorts last.
+fn major_of(name: &str) -> Option<u32> {
+    let rest = name.strip_prefix("amdhip64")?.strip_suffix(".dll")?;
+    match rest.strip_prefix('_') {
+        Some(major) => major.parse().ok(),
+        None => rest.is_empty().then_some(0),
+    }
+}
+
 /// `HIP_VERSION` packs `major * 10_000_000 + minor * 100_000 + patch`.
 fn version_string(raw: i32) -> String {
     let major = raw / 10_000_000;
@@ -119,6 +139,14 @@ fn gfx_target(properties: &[u8]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn runtime_names_give_their_major() {
+        assert_eq!(major_of("amdhip64_10.dll"), Some(10));
+        assert_eq!(major_of("amdhip64_6.dll"), Some(6));
+        assert_eq!(major_of("amdhip64.dll"), Some(0));
+        assert_eq!(major_of("amdhip64_6.pdb"), None);
+    }
 
     #[test]
     fn hip_versions_unpack() {
