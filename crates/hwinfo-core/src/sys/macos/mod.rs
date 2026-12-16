@@ -709,6 +709,7 @@ pub fn os(_ctx: &mut Ctx) -> OsNative {
             .then(|| hypervisor(&model).to_string()),
         machine_id: iokit::Entry::platform().and_then(|p| p.property(c"IOPlatformUUID")?.text()),
         user: std::env::var("USER").ok().and_then(clean),
+        ..Default::default()
     }
 }
 

@@ -156,6 +156,7 @@ pub fn os(_ctx: &mut Ctx) -> OsNative {
         virtualization: emulated.then(|| "qemu".to_string()),
         machine_id: None,
         user: None,
+        ..Default::default()
     }
 }
 

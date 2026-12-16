@@ -2,12 +2,55 @@
 //!
 //! Registry and firmware reads.
 
+use std::ffi::c_void;
+
 use windows::core::{w, PCWSTR};
-use windows::Win32::Foundation::ERROR_SUCCESS;
+use windows::Win32::Foundation::{ERROR_SUCCESS, WIN32_ERROR};
 use windows::Win32::System::Registry::{
-    RegCloseKey, RegGetValueW, HKEY, HKEY_LOCAL_MACHINE, RRF_RT_REG_BINARY, RRF_RT_REG_DWORD,
-    RRF_RT_REG_SZ,
+    HKEY, HKEY_LOCAL_MACHINE, REG_ROUTINE_FLAGS, REG_VALUE_TYPE, RRF_RT_REG_BINARY,
+    RRF_RT_REG_DWORD, RRF_RT_REG_SZ,
 };
+
+// Through the API set rather than advapi32: both end up in kernelbase, but
+// importing advapi32 loads it and four DLLs it depends on.
+#[link(name = "api-ms-win-core-registry-l1-1-0", kind = "raw-dylib")]
+extern "system" {
+    #[link_name = "RegGetValueW"]
+    fn get_value(
+        key: HKEY,
+        subkey: PCWSTR,
+        value: PCWSTR,
+        flags: REG_ROUTINE_FLAGS,
+        kind: *mut REG_VALUE_TYPE,
+        data: *mut c_void,
+        size: *mut u32,
+    ) -> WIN32_ERROR;
+    #[link_name = "RegCloseKey"]
+    fn close_key(key: HKEY) -> WIN32_ERROR;
+}
+
+#[allow(non_snake_case)]
+unsafe fn RegGetValueW(
+    key: HKEY,
+    subkey: PCWSTR,
+    value: PCWSTR,
+    flags: REG_ROUTINE_FLAGS,
+    kind: Option<*mut REG_VALUE_TYPE>,
+    data: Option<*mut c_void>,
+    size: Option<*mut u32>,
+) -> WIN32_ERROR {
+    unsafe {
+        get_value(
+            key,
+            subkey,
+            value,
+            flags,
+            kind.unwrap_or(std::ptr::null_mut()),
+            data.unwrap_or(std::ptr::null_mut()),
+            size.unwrap_or(std::ptr::null_mut()),
+        )
+    }
+}
 use windows::Win32::System::SystemInformation::{
     FirmwareTypeBios, FirmwareTypeUefi, GetFirmwareType, FIRMWARE_TYPE,
 };
@@ -109,7 +152,7 @@ pub fn monitor_edid(instance: &str) -> Option<Vec<u8>> {
 }
 
 pub fn close(key: HKEY) {
-    let _ = unsafe { RegCloseKey(key) };
+    let _ = unsafe { close_key(key) };
 }
 
 /// Read a `REG_BINARY` value under `HKLM`.

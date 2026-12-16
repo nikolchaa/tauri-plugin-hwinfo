@@ -128,6 +128,8 @@ pub struct MemoryNative {
 #[derive(Debug, Clone, Default)]
 pub struct OsNative {
     pub version: Option<String>,
+    pub long_version: Option<String>,
+    pub kernel_version: Option<String>,
     pub build: Option<String>,
     pub edition: Option<String>,
     pub codename: Option<String>,

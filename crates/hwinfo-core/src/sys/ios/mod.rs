@@ -151,6 +151,7 @@ pub fn os(_ctx: &mut Ctx) -> OsNative {
         virtualization: in_simulator().then(|| "simulator".to_string()),
         machine_id: None,
         user: None,
+        ..Default::default()
     }
 }
 

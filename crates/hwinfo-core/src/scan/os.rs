@@ -42,8 +42,12 @@ pub fn collect(ctx: &mut Ctx) -> Os {
         name: name.unwrap_or_else(|| family.to_string()),
         family: family.to_string(),
         version,
-        long_version: clean_opt(System::long_os_version().ok()),
-        kernel_version: clean_opt(System::kernel_version().ok()),
+        long_version: native
+            .long_version
+            .or_else(|| clean_opt(System::long_os_version().ok())),
+        kernel_version: native
+            .kernel_version
+            .or_else(|| clean_opt(System::kernel_version().ok())),
         build: native.build,
         edition: native
             .edition

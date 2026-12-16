@@ -755,8 +755,25 @@ pub fn os(_ctx: &mut Ctx) -> OsNative {
         _ => None,
     };
 
+    // `sysinfo` would read the same values through advapi32, a chain of five
+    // DLLs this process otherwise never loads.
+    let kernel_version = registry::current_version("CurrentBuildNumber");
+    let long_version = registry::current_version("ProductName").map(|name| {
+        let eleven = kernel_version
+            .as_deref()
+            .and_then(|b| b.parse::<u32>().ok())
+            .is_some_and(|b| b >= 22000);
+        if eleven {
+            name.replace("Windows 10 ", "Windows 11 ")
+        } else {
+            name
+        }
+    });
+
     OsNative {
         version: os_version(),
+        long_version,
+        kernel_version,
         build,
         edition: registry::current_version("EditionID"),
         codename: registry::current_version("DisplayVersion"),
@@ -788,13 +805,7 @@ fn os_version() -> Option<String> {
 
 /// `DOMAIN\user`, the form `Win32_ComputerSystem` reports.
 fn user_name() -> Option<String> {
-    use windows::core::PWSTR;
-    use windows::Win32::System::WindowsProgramming::GetUserNameW;
-
-    let mut buffer = [0u16; 257];
-    let mut len = buffer.len() as u32;
-    unsafe { GetUserNameW(Some(PWSTR(buffer.as_mut_ptr())), &mut len) }.ok()?;
-    let user = clean(super::util::from_wide(&buffer))?;
+    let user = std::env::var("USERNAME").ok().and_then(clean)?;
     Some(match std::env::var("USERDOMAIN").ok().and_then(clean) {
         Some(domain) => format!("{domain}\\{user}"),
         None => user,

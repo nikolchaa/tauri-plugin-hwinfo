@@ -1440,6 +1440,7 @@ pub fn os(_ctx: &mut Ctx) -> OsNative {
         machine_id: read_trimmed("/etc/machine-id")
             .or_else(|| read_trimmed("/var/lib/dbus/machine-id")),
         user: std::env::var("USER").ok().and_then(clean),
+        ..Default::default()
     }
 }
 
