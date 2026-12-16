@@ -120,6 +120,9 @@ jobs:
             system_profiler -json -detailLevel full "$dt" 2>/dev/null | head -c 4000 || true
             echo
           done
+          echo "=== I/O Registry: display-class PCI devices and accelerators ==="
+          ioreg -l -w0 -r -c IOPCIDevice | grep -E '"(model|class-code|vendor-id|device-id|pcidebug)"|VRAM|IOFBMemorySize|memsize' | head -60 || true
+          ioreg -l -w0 -r -c IOAccelerator | grep -E '"(model|IOClass)"|VRAM|gpu-core-count' | head -30 || true
 
       - name: Build (all targets, all features)
         run: cargo build --all-targets --all-features

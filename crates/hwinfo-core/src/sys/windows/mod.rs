@@ -1045,8 +1045,10 @@ mod tests {
                 _ => None,
             };
             diff.check(&what("virtualization"), firmware, cpu.virtualization);
+            // Hyper-V guests leave both the firmware record and WMI empty;
+            // only a value WMI does report has to be matched.
             let wmi_id = row.text("ProcessorId");
-            if wmi_id != cpu.serial {
+            if wmi_id.is_some() && wmi_id != cpu.serial {
                 // The ID is a CPU signature, not a serial, but it is still
                 // kept out of the log: only the differing bits are shown.
                 let bits = |id: &Option<String>| {

@@ -232,9 +232,9 @@ fn pci_gpu(entry: &Entry) -> Gpu {
         .search(c"VRAM,totalMB")
         .and_then(|v| v.number())
         .or_else(|| {
-            entry
-                .search(c"VRAM,totalsize")
-                .and_then(|v| v.number())
+            [c"VRAM,totalsize", c"IOFBMemorySize"]
+                .into_iter()
+                .find_map(|name| entry.search(name).and_then(|v| v.number()))
                 .map(|bytes| bytes / 1024 / 1024)
         })
         .filter(|&mb| mb > 0);
