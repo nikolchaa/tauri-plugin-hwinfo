@@ -4,8 +4,9 @@
 
 use windows::core::{w, PCWSTR};
 use windows::Win32::Devices::DeviceAndDriverInstallation::{
-    CM_Get_Device_ID_ListW, CM_Get_Device_ID_List_SizeW, CM_Locate_DevNodeW, CM_Open_DevNode_Key,
-    RegDisposition_OpenExisting, CM_GETIDLIST_FILTER_CLASS, CM_GETIDLIST_FILTER_PRESENT,
+    CM_Get_DevNode_Registry_PropertyW, CM_Get_Device_ID_ListW, CM_Get_Device_ID_List_SizeW,
+    CM_Locate_DevNodeW, CM_Open_DevNode_Key, RegDisposition_OpenExisting, CM_DRP_ADDRESS,
+    CM_DRP_BUSNUMBER, CM_GETIDLIST_FILTER_CLASS, CM_GETIDLIST_FILTER_PRESENT,
     CM_LOCATE_DEVNODE_NORMAL, CM_REGISTRY_SOFTWARE, CR_SUCCESS,
 };
 use windows::Win32::System::Registry::{HKEY, KEY_READ};
@@ -19,6 +20,8 @@ pub struct Driver {
     /// `YYYY-MM-DD`.
     pub date: Option<String>,
     pub provider: Option<String>,
+    /// `0000:0a:00.0`, from the bus number and the device/function address.
+    pub pci_bus: Option<String>,
 }
 
 pub fn display_adapters() -> Vec<Driver> {
@@ -58,12 +61,25 @@ pub fn display_adapters() -> Vec<Driver> {
                 )
             };
             let instance = String::from_utf16_lossy(id);
+            let pci_bus = instance
+                .starts_with("PCI\\")
+                .then(|| {
+                    let bus = dword_property(node, CM_DRP_BUSNUMBER)?;
+                    let address = dword_property(node, CM_DRP_ADDRESS)?;
+                    Some(format!(
+                        "0000:{bus:02x}:{:02x}.{:x}",
+                        address >> 16,
+                        address & 0xFFFF
+                    ))
+                })
+                .flatten();
             if opened != CR_SUCCESS {
                 return Some(Driver {
                     instance,
                     version: None,
                     date: None,
                     provider: None,
+                    pci_bus,
                 });
             }
 
@@ -74,11 +90,28 @@ pub fn display_adapters() -> Vec<Driver> {
                     .as_deref()
                     .and_then(driver_date),
                 provider: registry::key_string(key, "ProviderName"),
+                pci_bus,
             };
             registry::close(key);
             Some(driver)
         })
         .collect()
+}
+
+fn dword_property(node: u32, property: u32) -> Option<u32> {
+    let mut value = 0u32;
+    let mut len = std::mem::size_of::<u32>() as u32;
+    let status = unsafe {
+        CM_Get_DevNode_Registry_PropertyW(
+            node,
+            property,
+            None,
+            Some(std::ptr::from_mut(&mut value).cast()),
+            &mut len,
+            0,
+        )
+    };
+    (status == CR_SUCCESS).then_some(value)
 }
 
 /// Driver keys store the date as `M-D-YYYY`.

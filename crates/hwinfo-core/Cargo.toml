@@ -53,6 +53,7 @@ wmi = "0.18"
 windows = { version = "0.62", features = [
   "Wdk_System_SystemServices",
   "Win32_Devices_DeviceAndDriverInstallation",
+  "Win32_Devices_Display",
   "Win32_Foundation",
   "Win32_Graphics_Dxgi",
   "Win32_Graphics_Dxgi_Common",
@@ -60,6 +61,7 @@ windows = { version = "0.62", features = [
   "Win32_Graphics_Direct3D11",
   "Win32_Graphics_Gdi",
   "Win32_Graphics_OpenGL",
+  "Win32_System_LibraryLoader",
   "Win32_System_Power",
   "Win32_System_SystemInformation",
   "Win32_System_SystemServices",

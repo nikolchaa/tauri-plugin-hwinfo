@@ -24,6 +24,8 @@ use crate::scan::{clean, to_mb, Ctx};
 mod devices;
 mod dxgi;
 mod gdi;
+mod hip;
+mod outputs;
 mod registry;
 mod topology;
 
@@ -245,6 +247,8 @@ pub fn gpus(ctx: &mut Ctx) -> Vec<Gpu> {
     let drivers = devices::display_adapters();
     let outputs = gdi::attached();
 
+    // Two identical cards match the same IDs; each takes the next device.
+    let mut taken = vec![false; drivers.len()];
     for gpu in &mut gpus {
         let Some((vendor, device)) = gpu.vendor_id.zip(gpu.device_id) else {
             continue;
@@ -258,7 +262,12 @@ pub fn gpus(ctx: &mut Ctx) -> Vec<Gpu> {
             id.contains(&ven) && id.contains(&dev)
         };
 
-        if let Some(driver) = drivers.iter().find(|d| matches(&d.instance)) {
+        let found = (0..drivers.len()).find(|&i| !taken[i] && matches(&drivers[i].instance));
+        if let Some(driver) = found.map(|i| {
+            taken[i] = true;
+            &drivers[i]
+        }) {
+            gpu.pci_bus.clone_from(&driver.pci_bus);
             gpu.driver_version = driver.version.clone();
             gpu.driver_date = driver.date.clone();
             if gpu.manufacturer == "Unknown" {
@@ -322,13 +331,21 @@ pub fn hip(_ctx: &mut Ctx) -> crate::scan::compute::Hip {
         clean(name.to_string_lossy()).filter(|v| v.starts_with(|c: char| c.is_ascii_digit()))
     });
 
+    // Only an installed runtime is loaded; this runs at the capabilities tier.
+    let runtime = runtime_present
+        .then(|| hip::runtime(root.as_deref()))
+        .flatten();
+    let hip_version = runtime.and_then(|r| r.version.clone());
+    let rocm_version = rocm_version.or_else(|| {
+        let mut parts = hip_version.as_deref()?.split('.');
+        Some(format!("{}.{}", parts.next()?, parts.next()?))
+    });
+
     Hip {
         runtime_present,
-        hip_version: None,
+        hip_version,
         rocm_version,
-        // Without the runtime loaded there is no per-adapter detail to give;
-        // the GPU collector still marks AMD adapters as HIP-capable.
-        devices: Vec::new(),
+        devices: runtime.map(|r| r.devices.clone()).unwrap_or_default(),
     }
 }
 
@@ -520,10 +537,17 @@ pub fn network(ctx: &mut Ctx) -> HashMap<String, NetNative> {
 // ---------------------------------------------------------------------------
 
 pub fn displays(ctx: &mut Ctx) -> Vec<DisplayNative> {
+    let outputs = outputs::outputs();
     gdi::displays(ctx)
         .into_iter()
         .map(|entry| {
             let mut display = entry.display;
+            if let Some((_, internal)) = outputs
+                .iter()
+                .find(|(name, _)| display.name.as_deref() == Some(name.as_str()))
+            {
+                display.is_internal = Some(*internal);
+            }
             let Some(bytes) = entry
                 .monitor_key
                 .as_deref()
@@ -1190,6 +1214,30 @@ mod tests {
                 continue;
             };
             let what = |field: &str| format!("{} {field}", gpu.model);
+            let location = wmi(
+                "ROOT\\CIMV2",
+                "Win32_PnPSignedDriver",
+                &["DeviceID", "Location"],
+            )
+            .into_iter()
+            .find(|r| r.text("DeviceID") == row.text("PNPDeviceID"))
+            .and_then(|r| r.text("Location"))
+            .and_then(|l| {
+                // "PCI bus 10, device 0, function 0"
+                let numbers: Vec<u32> = l
+                    .split(|c: char| !c.is_ascii_digit())
+                    .filter_map(|n| n.parse().ok())
+                    .collect();
+                match numbers[..] {
+                    [bus, device, function] => {
+                        Some(format!("0000:{bus:02x}:{device:02x}.{function:x}"))
+                    }
+                    _ => None,
+                }
+            });
+            if location.is_some() {
+                diff.check(&what("PCI address"), location, gpu.pci_bus.clone());
+            }
             diff.check(
                 &what("driver version"),
                 row.text("DriverVersion"),
