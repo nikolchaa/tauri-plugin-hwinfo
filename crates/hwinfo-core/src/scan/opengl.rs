@@ -1,21 +1,14 @@
-//! The OpenGL version each adapter's driver offers.
-//!
-//! Every library is loaded at run time, so nothing links against OpenGL and a
-//! machine without a driver simply answers nothing. Linux asks each GPU
-//! separately through EGL's device platform, macOS each renderer through CGL;
-//! Windows can only create a context on the adapter the desktop runs on.
+//! OpenGL versions, from libraries loaded at run time: EGL per device on Linux,
+//! CGL per renderer on macOS, and WGL on Windows, which only reaches the
+//! adapter the desktop runs on.
 
 use super::Ctx;
 use crate::models::*;
 
-/// One context's answer.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Context {
-    /// `GL_VERSION` as the driver spells it.
     pub version: String,
-    /// `GL_RENDERER`, which names the adapter.
     pub renderer: String,
-    /// PCI address of the adapter, where the platform says.
     pub pci_bus: Option<String>,
 }
 
@@ -38,7 +31,6 @@ pub fn apply(ctx: &mut Ctx, gpus: &mut [Gpu]) {
         }
     }
 
-    // One adapter and one hardware answer belong together whatever the names.
     let hardware: Vec<&Context> = contexts.iter().filter(|c| !is_software(c)).collect();
     let mut real = gpus.iter_mut().filter(|g| g.kind != GpuKind::Cpu);
     if let (Some(gpu), None, [context]) = (real.next(), real.next(), hardware.as_slice()) {
@@ -79,8 +71,6 @@ fn is_software(context: &Context) -> bool {
     .any(|name| renderer.contains(name))
 }
 
-/// Lowercase, trademarks and parenthesised driver detail dropped:
-/// `"AMD Radeon RX 6950 XT (radeonsi, navi21, ...)"` → `"amd radeon rx 6950 xt"`.
 fn normalise(name: &str) -> String {
     let mut out = String::new();
     let mut depth = 0usize;
@@ -100,8 +90,6 @@ fn normalise(name: &str) -> String {
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// `"4.6 (Compatibility Profile) Mesa 26.2.8"`, `"4.6.0 Compatibility Profile
-/// Context 24.10"` and `"4.1 Metal - 89.3"` all become `"4.6"` or `"4.1"`.
 fn short_version(raw: &str) -> Option<String> {
     let token = raw.split_whitespace().next()?;
     let mut parts = token.split('.');
@@ -119,11 +107,6 @@ const GL_VERSION: u32 = 0x1F02;
 type GetString = unsafe extern "system" fn(u32) -> *const std::ffi::c_char;
 
 #[cfg_attr(any(not(feature = "opengl"), target_os = "ios"), allow(dead_code))]
-/// Version and renderer of whatever context is current.
-///
-/// # Safety
-/// A context must be current on this thread and `get` must be its
-/// `glGetString`.
 unsafe fn read_current(get: GetString, pci_bus: Option<String>) -> Option<Context> {
     let text = |name: u32| {
         let ptr = unsafe { get(name) };
@@ -338,7 +321,6 @@ mod egl {
         }
     }
 
-    /// `/dev/dri/card1` → the PCI address sysfs links it to.
     fn pci_bus(device_file: &str) -> Option<String> {
         let name = std::path::Path::new(device_file).file_name()?;
         let target = std::fs::canonicalize(
@@ -481,7 +463,6 @@ mod wgl {
     type MakeCurrent = unsafe extern "system" fn(*mut c_void, *mut c_void) -> i32;
     type DeleteContext = unsafe extern "system" fn(*mut c_void) -> i32;
 
-    /// A context on a hidden window: WGL has no other way in.
     pub fn probe() -> Option<Context> {
         let library = unsafe { Library::new("opengl32.dll") }.ok()?;
         unsafe {

@@ -1,7 +1,3 @@
-//! The HIP runtime's own answers: its version, and each device's PCI address
-//! and `gfx` target. Windows has no kernel topology to read these from, so the
-//! runtime is loaded and asked.
-//!
 //! `hipDeviceProp_t` has changed layout between releases, so it is never read
 //! at fixed offsets: the call writes into a buffer far larger than any version
 //! of the struct, and the target is found as the one `gfx…` string in it.
@@ -106,8 +102,6 @@ fn c_text(bytes: &[u8]) -> Option<String> {
     crate::scan::clean(String::from_utf8_lossy(&bytes[..end]))
 }
 
-/// The `gfx` target name, without feature suffixes: `gfx90a:sramecc+:xnack-`
-/// becomes `gfx90a`.
 fn gfx_target(properties: &[u8]) -> Option<String> {
     properties.windows(3).enumerate().find_map(|(at, window)| {
         if window != b"gfx" || (at > 0 && properties[at - 1] != 0) {

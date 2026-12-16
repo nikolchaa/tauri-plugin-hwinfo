@@ -194,7 +194,6 @@ pub fn cpu(_ctx: &mut Ctx) -> Vec<CpuNative> {
                 base_frequency: clocks.map(|(max, _)| max),
                 max_frequency: clocks.map(|(max, _)| max),
                 current_frequency: clocks.map(|(_, current)| current).filter(|&n| n > 0),
-                // CPUID fills in L1.
                 l1d_kb: None,
                 l1i_kb: None,
                 l2_kb: package.map(|p| p.l2_kb).filter(|&n| n > 0),
@@ -218,7 +217,6 @@ fn firmware_processor_id(socket: &Structure) -> Option<String> {
     (eax != 0 || edx != 0).then(|| format!("{edx:08X}{eax:08X}"))
 }
 
-/// The same ID from the running processor, for firmware that left it blank.
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 fn processor_id() -> Option<String> {
     #[cfg(target_arch = "x86")]
@@ -331,7 +329,6 @@ pub fn hip(_ctx: &mut Ctx) -> crate::scan::compute::Hip {
         clean(name.to_string_lossy()).filter(|v| v.starts_with(|c: char| c.is_ascii_digit()))
     });
 
-    // Only an installed runtime is loaded; this runs at the capabilities tier.
     let runtime = runtime_present
         .then(|| hip::runtime(root.as_deref()))
         .flatten();
@@ -784,9 +781,8 @@ fn detect_hypervisor(manufacturer: &str, model: &str) -> Option<&'static str> {
     })
 }
 
-/// The direct reads above replaced WMI queries. These run both and compare,
-/// so a disagreement shows up on a real machine rather than in a bug report.
-/// Identifiers are compared but never printed.
+/// Each direct read against the WMI query it replaced. Identifiers are
+/// compared but never printed.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1073,8 +1069,7 @@ mod tests {
             // only a value WMI does report has to be matched.
             let wmi_id = row.text("ProcessorId");
             if wmi_id.is_some() && wmi_id != cpu.serial {
-                // The ID is a CPU signature, not a serial, but it is still
-                // kept out of the log: only the differing bits are shown.
+                // Only the differing bits reach the log.
                 let bits = |id: &Option<String>| {
                     id.as_deref().and_then(|v| u64::from_str_radix(v, 16).ok())
                 };

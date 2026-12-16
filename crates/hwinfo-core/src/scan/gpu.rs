@@ -30,8 +30,7 @@ pub fn collect(ctx: &mut Ctx, vulkan: &[VulkanDevice]) -> Vec<Gpu> {
     apply_opencl(ctx, &mut gpus);
     super::opengl::apply(ctx, &mut gpus);
 
-    // A driver built into the kernel has no version of its own; it is the
-    // kernel's. Vulkan's userspace driver version, where probed, says more.
+    // In-tree drivers carry the kernel's version.
     #[cfg(target_os = "linux")]
     for gpu in gpus.iter_mut().filter(|g| g.driver_version.is_none()) {
         gpu.driver_version = gpu.pci_bus.as_deref().and_then(sys::in_tree_driver_version);

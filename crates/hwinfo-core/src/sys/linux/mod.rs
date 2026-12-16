@@ -84,8 +84,7 @@ pub fn cpu(ctx: &mut Ctx) -> Vec<CpuNative> {
                     .get("siblings")
                     .and_then(|v| v.parse().ok())
                     .or_else(|| firmware.and_then(|p| p.thread_count)),
-                // intel_pstate publishes the base clock; elsewhere ACPI CPPC
-                // calls it the nominal frequency, already in MHz.
+                // ACPI CPPC's nominal frequency is the base clock, in MHz.
                 base_frequency: read_khz(&format!("{CPU_ROOT}/cpu0/cpufreq/base_frequency"))
                     .or_else(|| {
                         read_u64(format!("{CPU_ROOT}/cpu0/acpi_cppc/nominal_freq"))
@@ -337,15 +336,13 @@ fn drm_gpus(ctx: &mut Ctx) -> Vec<Gpu> {
 pub fn in_tree_driver_version(pci_bus: &str) -> Option<String> {
     let driver = std::fs::read_link(format!("/sys/bus/pci/devices/{pci_bus}/driver")).ok()?;
     let name = driver.file_name()?.to_string_lossy().into_owned();
-    // Out-of-tree modules publish a version; those were read already.
     if Path::new(&format!("/sys/module/{name}/version")).exists() {
         return None;
     }
     read_trimmed("/proc/sys/kernel/osrelease").and_then(clean)
 }
 
-/// The mode of the first lit output on `card`. Outputs that are off are
-/// skipped without opening the device, so a sleeping GPU stays asleep.
+/// Only lit outputs are queried, so a sleeping GPU is never opened.
 fn current_resolution(card: &str) -> Option<Resolution> {
     let prefix = format!("{card}-");
     let mut outputs: Vec<_> = std::fs::read_dir("/sys/class/drm")
@@ -1111,7 +1108,6 @@ fn bus_from_path(path: &str) -> Option<&'static str> {
     })
 }
 
-/// The partition table type udev's blkid probe recorded for the disk.
 fn partition_table(path: &Path) -> Option<String> {
     let dev = read_trimmed(path.join("dev"))?;
     let record = std::fs::read_to_string(format!("/run/udev/data/b{dev}")).ok()?;

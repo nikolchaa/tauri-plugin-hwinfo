@@ -15,8 +15,7 @@ pub fn collect(ctx: &mut Ctx) -> Storage {
         }
     }
 
-    // Only sizes are read: the media kind and I/O counters `sysinfo` would
-    // otherwise fetch cost a device query per volume and go unused here.
+    // Media kind and I/O counters cost a device query per volume and go unused.
     let mounted =
         match Disks::new_with_refreshed_list_specifics(DiskRefreshKind::nothing().with_storage()) {
             Ok(mounted) => mounted,

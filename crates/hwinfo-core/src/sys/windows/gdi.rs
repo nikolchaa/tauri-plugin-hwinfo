@@ -16,12 +16,9 @@ use crate::scan::Ctx;
 use crate::sys::util::from_wide;
 use crate::sys::DisplayNative;
 
-/// A display plus the keys used to join it to its monitor and its adapter.
 pub struct Found {
     pub display: DisplayNative,
-    /// Monitor device instance, e.g. `DISPLAY\DEL41A8\5&1A2B&UID4353`.
     pub monitor_key: Option<String>,
-    /// Adapter hardware ID, e.g. `PCI\VEN_1002&DEV_73DF&SUBSYS_...`.
     pub adapter_id: String,
 }
 
@@ -37,7 +34,6 @@ pub fn displays(ctx: &mut Ctx) -> Vec<Found> {
     out
 }
 
-/// Every adapter output with a desktop attached.
 pub fn attached() -> Vec<Found> {
     let mut out = Vec::new();
 
@@ -119,7 +115,6 @@ fn settings(device: PCWSTR, which: ENUM_DISPLAY_SETTINGS_MODE) -> Option<DEVMODE
     ok.as_bool().then_some(mode)
 }
 
-/// The device instance of the monitor attached to `adapter`.
 fn monitor_key(adapter: PCWSTR) -> Option<String> {
     let mut monitor = DISPLAY_DEVICEW {
         cb: std::mem::size_of::<DISPLAY_DEVICEW>() as u32,

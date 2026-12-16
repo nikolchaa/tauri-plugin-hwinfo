@@ -1,9 +1,6 @@
 //! Registry and firmware reads.
 //!
-//! Most of what WMI reports about the OS and the processor is a registry value
-//! underneath, and reading it directly costs microseconds rather than a COM
-//! round trip. Some facts live only here: the update-build revision, the
-//! marketing release label, the Secure Boot state and the machine GUID.
+//! Registry and firmware reads.
 
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::ERROR_SUCCESS;
@@ -25,7 +22,6 @@ fn read_string(subkey: PCWSTR, value: PCWSTR) -> Option<String> {
     read_string_in(HKEY_LOCAL_MACHINE, subkey, value)
 }
 
-/// Read a string value of an open key, or of `subkey` beneath it.
 fn read_string_in(root: HKEY, subkey: PCWSTR, value: PCWSTR) -> Option<String> {
     let mut size: u32 = 0;
     // First call sizes the buffer.
@@ -93,13 +89,11 @@ pub fn current_version_u32(value: &str) -> Option<u32> {
     read_u32(CURRENT_VERSION, PCWSTR(name.as_ptr()))
 }
 
-/// A string value under `CentralProcessor\0`.
 pub fn processor(value: &str) -> Option<String> {
     let name = wide(value);
     read_string(CENTRAL_PROCESSOR, PCWSTR(name.as_ptr()))
 }
 
-/// A string value of a key opened elsewhere, such as a device's driver key.
 pub fn key_string(key: HKEY, value: &str) -> Option<String> {
     let name = wide(value);
     read_string_in(key, PCWSTR::null(), PCWSTR(name.as_ptr()))
@@ -114,7 +108,6 @@ pub fn monitor_edid(instance: &str) -> Option<Vec<u8>> {
     read_binary(PCWSTR(path.as_ptr()), w!("EDID"))
 }
 
-/// Close a key handed out by another API.
 pub fn close(key: HKEY) {
     let _ = unsafe { RegCloseKey(key) };
 }

@@ -12,7 +12,6 @@ const RELATION_PACKAGE: u32 = 3;
 
 #[derive(Debug, Default)]
 pub struct Package {
-    /// `(group, mask)` pairs of the logical processors in this package.
     masks: Vec<(u16, u64)>,
     pub cores: u32,
     pub threads: u32,
@@ -46,8 +45,6 @@ pub fn packages() -> Vec<Package> {
     parse(&bytes[..(len as usize).min(bytes.len())])
 }
 
-/// Decode the variable-length records. Each starts with its relationship and
-/// its own size; the payload layouts are fixed by the SDK headers.
 fn parse(bytes: &[u8]) -> Vec<Package> {
     let records: Vec<(u32, &[u8])> = {
         let mut out = Vec::new();
@@ -132,8 +129,7 @@ fn group_masks(payload: &[u8], count_at: usize, first_at: usize) -> Vec<(u16, u6
         .collect()
 }
 
-/// `PROCESSOR_POWER_INFORMATION`, which no SDK header the bindings come from
-/// declares.
+/// `PROCESSOR_POWER_INFORMATION`, missing from the bindings.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 struct PowerInformation {
@@ -145,9 +141,7 @@ struct PowerInformation {
     current_idle_state: u32,
 }
 
-/// The rated and current clock of the first logical processor, in MHz: the
-/// same figures `Win32_Processor` reports as `MaxClockSpeed` and
-/// `CurrentClockSpeed`.
+/// `Win32_Processor`'s `MaxClockSpeed` and `CurrentClockSpeed`, in MHz.
 pub fn clocks() -> Option<(u32, u32)> {
     const ALL_GROUPS: u16 = 0xFFFF;
     let count = (unsafe { GetActiveProcessorCount(ALL_GROUPS) } as usize).max(1);

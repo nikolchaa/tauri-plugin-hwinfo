@@ -69,7 +69,6 @@ impl Structure {
         Some(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
     }
 
-    /// `len` raw bytes of the formatted area.
     #[cfg_attr(not(windows), allow(dead_code))]
     pub fn bytes(&self, offset: usize, len: usize) -> Option<&[u8]> {
         self.formatted.get(offset..offset + len)
@@ -150,7 +149,6 @@ fn raw_table() -> Option<Vec<u8>> {
     Some(buffer)
 }
 
-/// The SMBIOS version the firmware implements, as `(major, minor)`.
 #[cfg(windows)]
 pub fn version() -> Option<(u8, u8)> {
     let raw = raw_table()?;

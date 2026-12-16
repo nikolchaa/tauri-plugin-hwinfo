@@ -1,9 +1,5 @@
-//! GPUs straight from the I/O Registry.
-//!
-//! `system_profiler SPDisplaysDataType` reads these same registry entries, but
-//! as a separate process that takes a quarter of a second or more to start.
-//! Intel Macs list each graphics card as a PCI device of the display class;
-//! Apple silicon has no PCI GPU, and its accelerator node names the chip.
+//! GPUs from the I/O Registry, which `system_profiler` reads too, from a
+//! process that takes a quarter of a second to start.
 
 use std::ffi::{c_char, c_void, CStr};
 
@@ -56,7 +52,6 @@ extern "C" {
     fn CFNumberGetValue(number: CFTypeRef, kind: isize, value: *mut c_void) -> u8;
 }
 
-/// An owned Core Foundation reference.
 struct Cf(CFTypeRef);
 
 impl Cf {
@@ -97,7 +92,6 @@ impl Cf {
         clean(String::from_utf8_lossy(&bytes[..end]))
     }
 
-    /// A CFNumber, or a little-endian integer stored as data.
     fn number(&self) -> Option<u64> {
         if unsafe { CFGetTypeID(self.0) } == unsafe { CFNumberGetTypeID() } {
             let mut value = 0i64;
@@ -118,7 +112,6 @@ impl Drop for Cf {
     }
 }
 
-/// An owned registry entry.
 struct Entry(IoObject);
 
 impl Entry {
@@ -127,7 +120,6 @@ impl Entry {
         Cf::new(unsafe { IORegistryEntryCreateCFProperty(self.0, key.0, std::ptr::null(), 0) })
     }
 
-    /// The property on this entry or the first descendant that has it.
     fn search(&self, name: &CStr) -> Option<Cf> {
         let key = Cf::key(name)?;
         Cf::new(unsafe {
@@ -225,9 +217,7 @@ fn pci_gpu(entry: &Entry) -> Gpu {
         .and_then(|v| v.text())
         .and_then(|raw| pci_address(&raw));
 
-    // The framebuffer driver publishes its memory on the device or a child.
-    // Intel's figure is the share of system memory it may borrow; anything
-    // else in a Mac with its own figure is a discrete card.
+    // Intel's figure is borrowed system memory; any other is a discrete card's.
     let memory = entry
         .search(c"VRAM,totalMB")
         .and_then(|v| v.number())
@@ -252,7 +242,6 @@ fn pci_gpu(entry: &Entry) -> Gpu {
     gpu
 }
 
-/// `pcidebug` reads `bus:device:function`, sometimes followed by more detail.
 fn pci_address(raw: &str) -> Option<String> {
     let end = raw
         .find(|c: char| !c.is_ascii_digit() && c != ':')

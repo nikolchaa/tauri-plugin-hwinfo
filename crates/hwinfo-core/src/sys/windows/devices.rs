@@ -1,6 +1,4 @@
-//! Display adapter drivers, read from each present device's driver key through
-//! the configuration manager. This is where `Win32_VideoController` gets its
-//! driver version and date from.
+//! Display adapter drivers, from each present device's driver key.
 
 use windows::core::{w, PCWSTR};
 use windows::Win32::Devices::DeviceAndDriverInstallation::{
@@ -14,13 +12,10 @@ use windows::Win32::System::Registry::{HKEY, KEY_READ};
 use super::registry;
 
 pub struct Driver {
-    /// Device instance ID, e.g. `PCI\VEN_1002&DEV_73DF&SUBSYS_...\4&...`.
     pub instance: String,
     pub version: Option<String>,
-    /// `YYYY-MM-DD`.
     pub date: Option<String>,
     pub provider: Option<String>,
-    /// `0000:0a:00.0`, from the bus number and the device/function address.
     pub pci_bus: Option<String>,
 }
 

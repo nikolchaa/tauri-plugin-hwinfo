@@ -1,6 +1,4 @@
-//! How each active display is connected, from the display configuration API.
-//! The output technology is the only place Windows says whether a panel is
-//! built in.
+//! The output technology is the only place Windows says a panel is built in.
 
 use windows::Win32::Devices::Display::{
     DisplayConfigGetDeviceInfo, GetDisplayConfigBufferSizes, QueryDisplayConfig,
@@ -14,8 +12,6 @@ use windows::Win32::Foundation::ERROR_SUCCESS;
 
 use crate::sys::util::from_wide;
 
-/// `(GDI device name, built in)` for every active path, e.g.
-/// `("\\.\DISPLAY1", true)`.
 pub fn outputs() -> Vec<(String, bool)> {
     let mut paths_len = 0u32;
     let mut modes_len = 0u32;

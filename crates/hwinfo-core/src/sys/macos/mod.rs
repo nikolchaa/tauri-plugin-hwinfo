@@ -196,7 +196,6 @@ fn same_gpu(a: &Gpu, b: &Gpu) -> bool {
     }
 }
 
-/// The GPU list as `system_profiler` reports it.
 fn profiler_gpus(ctx: &mut Ctx) -> Vec<Gpu> {
     profiler(ctx, "SPDisplaysDataType", "gpu")
         .iter()
@@ -738,8 +737,6 @@ mod tests {
         assert_eq!(parse_size_mb("7 GB"), Some(7168));
     }
 
-    /// Every GPU `system_profiler` lists must come out of the registry walk
-    /// with the same identity and memory.
     #[test]
     fn registry_gpus_match_system_profiler() {
         let mut ctx = Ctx::new(ScanMode::Safe, DetailLevel::Full);

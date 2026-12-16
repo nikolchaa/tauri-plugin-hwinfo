@@ -23,7 +23,6 @@ pub struct CurrentMode {
     pub height: u32,
     /// From the pixel clock, so 59.94 rather than the rounded 60.
     pub refresh_rate_hz: Option<f64>,
-    /// Of the framebuffer being scanned out.
     pub bits_per_pixel: Option<u32>,
 }
 
@@ -96,8 +95,7 @@ struct GetCrtc {
     mode: ModeInfo,
 }
 
-/// `struct drm_mode_fb_cmd`. Without master or `CAP_SYS_ADMIN` the kernel
-/// zeroes only the handle; the format fields still come back.
+/// `struct drm_mode_fb_cmd`.
 #[repr(C)]
 #[derive(Default)]
 struct GetFb {
@@ -110,8 +108,7 @@ struct GetFb {
     handle: u32,
 }
 
-/// `struct drm_mode_fb_cmd2`, which also covers framebuffers with modifiers
-/// that the older call refuses.
+/// `struct drm_mode_fb_cmd2`. The older call refuses framebuffers with modifiers.
 #[repr(C)]
 #[derive(Default)]
 struct GetFb2 {
@@ -126,7 +123,6 @@ struct GetFb2 {
     modifier: [u64; 4],
 }
 
-/// Bits per pixel of the common scanout formats, by fourcc.
 fn format_bits(fourcc: u32) -> Option<u32> {
     Some(match &fourcc.to_le_bytes() {
         b"XR24" | b"AR24" | b"XB24" | b"AB24" | b"RX24" | b"BX24" | b"RA24" | b"BA24" | b"XR30"
