@@ -1,12 +1,15 @@
 //! Registry and firmware reads.
 //!
-//! A handful of facts live only here: the update-build revision, the marketing
-//! release label, the Secure Boot state and the machine GUID.
+//! Most of what WMI reports about the OS and the processor is a registry value
+//! underneath, and reading it directly costs microseconds rather than a COM
+//! round trip. Some facts live only here: the update-build revision, the
+//! marketing release label, the Secure Boot state and the machine GUID.
 
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::ERROR_SUCCESS;
 use windows::Win32::System::Registry::{
-    RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_BINARY, RRF_RT_REG_DWORD, RRF_RT_REG_SZ,
+    RegCloseKey, RegGetValueW, HKEY, HKEY_LOCAL_MACHINE, RRF_RT_REG_BINARY, RRF_RT_REG_DWORD,
+    RRF_RT_REG_SZ,
 };
 use windows::Win32::System::SystemInformation::{
     FirmwareTypeBios, FirmwareTypeUefi, GetFirmwareType, FIRMWARE_TYPE,
@@ -19,11 +22,16 @@ const CENTRAL_PROCESSOR: PCWSTR = w!("HARDWARE\\DESCRIPTION\\System\\CentralProc
 
 /// Read a string value under `HKLM`.
 fn read_string(subkey: PCWSTR, value: PCWSTR) -> Option<String> {
+    read_string_in(HKEY_LOCAL_MACHINE, subkey, value)
+}
+
+/// Read a string value of an open key, or of `subkey` beneath it.
+fn read_string_in(root: HKEY, subkey: PCWSTR, value: PCWSTR) -> Option<String> {
     let mut size: u32 = 0;
     // First call sizes the buffer.
     let status = unsafe {
         RegGetValueW(
-            HKEY_LOCAL_MACHINE,
+            root,
             subkey,
             value,
             RRF_RT_REG_SZ,
@@ -39,7 +47,7 @@ fn read_string(subkey: PCWSTR, value: PCWSTR) -> Option<String> {
     let mut buffer = vec![0u16; (size as usize).div_ceil(2)];
     let status = unsafe {
         RegGetValueW(
-            HKEY_LOCAL_MACHINE,
+            root,
             subkey,
             value,
             RRF_RT_REG_SZ,
@@ -83,6 +91,32 @@ pub fn current_version(value: &str) -> Option<String> {
 pub fn current_version_u32(value: &str) -> Option<u32> {
     let name = wide(value);
     read_u32(CURRENT_VERSION, PCWSTR(name.as_ptr()))
+}
+
+/// A string value under `CentralProcessor\0`.
+pub fn processor(value: &str) -> Option<String> {
+    let name = wide(value);
+    read_string(CENTRAL_PROCESSOR, PCWSTR(name.as_ptr()))
+}
+
+/// A string value of a key opened elsewhere, such as a device's driver key.
+pub fn key_string(key: HKEY, value: &str) -> Option<String> {
+    let name = wide(value);
+    read_string_in(key, PCWSTR::null(), PCWSTR(name.as_ptr()))
+}
+
+/// The EDID block Windows cached for a monitor, keyed by its device instance
+/// (`DISPLAY\DEL41A8\5&1a2b&UID4353`).
+pub fn monitor_edid(instance: &str) -> Option<Vec<u8>> {
+    let path = wide(&format!(
+        "SYSTEM\\CurrentControlSet\\Enum\\{instance}\\Device Parameters"
+    ));
+    read_binary(PCWSTR(path.as_ptr()), w!("EDID"))
+}
+
+/// Close a key handed out by another API.
+pub fn close(key: HKEY) {
+    let _ = unsafe { RegCloseKey(key) };
 }
 
 /// Read a `REG_BINARY` value under `HKLM`.

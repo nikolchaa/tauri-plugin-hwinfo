@@ -1,19 +1,20 @@
-//! SMBIOS structures read straight from `/sys/firmware/dmi/entries`.
+//! SMBIOS structures, decoded from the firmware's own tables.
 //!
-//! This replaces shelling out to `dmidecode`. It needs the same privileges —
-//! the `raw` files are mode `0400`, which is a deliberate kernel decision
-//! because these tables carry serial numbers — but it drops the dependency on
-//! `dmidecode` being installed, avoids a process spawn, and parses the binary
-//! structures rather than re-parsing that tool's English output.
+//! Linux exposes each structure as a file under `/sys/firmware/dmi/entries`;
+//! Windows hands out the whole table through `GetSystemFirmwareTable`. Either
+//! way the bytes are parsed here rather than through `dmidecode` or WMI, both
+//! of which read the same tables far more slowly.
+//!
+//! On Linux the `raw` files are mode `0400`, a deliberate kernel decision
+//! because these tables carry serial numbers. Windows has no such restriction.
 //!
 //! Field offsets follow the SMBIOS specification. Structures grow over time by
 //! appending, and the header's `length` byte says how far the current firmware
 //! actually went, so every read past the 2.0 core is bounds-checked against it.
 
-use std::path::Path;
-
 use crate::scan::clean;
 
+#[cfg(target_os = "linux")]
 const ENTRIES: &str = "/sys/firmware/dmi/entries";
 
 /// One decoded SMBIOS structure: its fixed-size formatted area plus the string
@@ -68,6 +69,12 @@ impl Structure {
         Some(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
     }
 
+    /// `len` raw bytes of the formatted area.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn bytes(&self, offset: usize, len: usize) -> Option<&[u8]> {
+        self.formatted.get(offset..offset + len)
+    }
+
     /// Resolve a string reference. Index 0 means "not set".
     pub fn string(&self, offset: usize) -> Option<String> {
         let index = self.byte(offset)? as usize;
@@ -82,6 +89,7 @@ impl Structure {
 ///
 /// Returns an empty vector when the tables are unreadable, which on Linux
 /// normally means the process is not root.
+#[cfg(target_os = "linux")]
 pub fn structures(kind: u8) -> Vec<Structure> {
     let Ok(entries) = std::fs::read_dir(ENTRIES) else {
         return Vec::new();
@@ -118,14 +126,78 @@ pub fn structures(kind: u8) -> Vec<Structure> {
 }
 
 /// Whether the DMI tables are readable at all by this process.
+#[cfg(target_os = "linux")]
 pub fn readable() -> bool {
-    Path::new(ENTRIES).exists() && !structures(0).is_empty()
+    std::path::Path::new(ENTRIES).exists() && !structures(0).is_empty()
+}
+
+/// The whole table as `GetSystemFirmwareTable` returns it: a `RawSMBIOSData`
+/// header (calling method, major, minor, revision, length) and the structures.
+#[cfg(windows)]
+fn raw_table() -> Option<Vec<u8>> {
+    use windows::Win32::System::SystemInformation::{GetSystemFirmwareTable, RSMB};
+
+    let size = unsafe { GetSystemFirmwareTable(RSMB, 0, None) };
+    if size == 0 {
+        return None;
+    }
+    let mut buffer = vec![0u8; size as usize];
+    let written = unsafe { GetSystemFirmwareTable(RSMB, 0, Some(&mut buffer)) };
+    if written == 0 || written > size {
+        return None;
+    }
+    buffer.truncate(written as usize);
+    Some(buffer)
+}
+
+/// The SMBIOS version the firmware implements, as `(major, minor)`.
+#[cfg(windows)]
+pub fn version() -> Option<(u8, u8)> {
+    let raw = raw_table()?;
+    Some((*raw.get(1)?, *raw.get(2)?))
+}
+
+/// Read every structure of a given SMBIOS type, in firmware order.
+#[cfg(windows)]
+pub fn structures(kind: u8) -> Vec<Structure> {
+    let Some(raw) = raw_table() else {
+        return Vec::new();
+    };
+    let declared = raw
+        .get(4..8)
+        .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize)
+        .unwrap_or(0);
+    let table = &raw[8.min(raw.len())..];
+    split(&table[..declared.min(table.len())])
+        .filter(|s| s.first() == Some(&kind))
+        .filter_map(Structure::parse)
+        .collect()
+}
+
+/// Walk a packed table: each structure is its formatted area followed by a
+/// string set that ends in two NULs. Type 127 marks the end.
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn split(mut table: &[u8]) -> impl Iterator<Item = &[u8]> {
+    std::iter::from_fn(move || {
+        let length = *table.get(1)? as usize;
+        if *table.first()? == 127 || length < 4 || table.len() < length {
+            return None;
+        }
+        let end = table[length..]
+            .windows(2)
+            .position(|pair| pair == [0, 0])
+            .map(|at| length + at + 2)?;
+        let (current, rest) = table.split_at(end);
+        table = rest;
+        Some(current)
+    })
 }
 
 // ---------------------------------------------------------------------------
 // Type 4 — Processor
 // ---------------------------------------------------------------------------
 
+#[cfg(target_os = "linux")]
 pub struct Processor {
     pub socket: Option<String>,
     pub core_count: Option<u32>,
@@ -133,6 +205,7 @@ pub struct Processor {
     pub max_speed_mhz: Option<u32>,
 }
 
+#[cfg(target_os = "linux")]
 pub fn processors() -> Vec<Processor> {
     structures(4)
         .iter()
@@ -184,6 +257,27 @@ pub struct MemoryDevice {
     pub rank: Option<u32>,
     pub data_width_bits: Option<u32>,
     pub total_width_bits: Option<u32>,
+}
+
+impl MemoryDevice {
+    pub fn into_module(self) -> crate::models::MemoryModule {
+        crate::models::MemoryModule {
+            slot: self.locator,
+            bank: self.bank_locator,
+            manufacturer: self.manufacturer,
+            part_number: self.part_number,
+            capacity_mb: self.capacity_mb,
+            speed_mts: self.speed_mts,
+            configured_speed_mts: self.configured_speed_mts,
+            memory_type: self.memory_type.map(str::to_string),
+            form_factor: self.form_factor.map(str::to_string),
+            voltage_mv: self.voltage_mv,
+            rank: self.rank,
+            data_width_bits: self.data_width_bits,
+            total_width_bits: self.total_width_bits,
+            serial: self.serial,
+        }
+    }
 }
 
 pub fn memory_devices() -> Vec<MemoryDevice> {
@@ -243,7 +337,7 @@ fn capacity(s: &Structure) -> Option<u64> {
 ///
 /// These are the specification's own values, which differ from the CIM values
 /// WMI reports for the same concept on Windows.
-fn memory_type(code: u8) -> Option<&'static str> {
+pub(super) fn memory_type(code: u8) -> Option<&'static str> {
     Some(match code {
         0x03 => "DRAM",
         0x04 => "EDRAM",
@@ -310,6 +404,10 @@ mod tests {
             out.extend_from_slice(s.as_bytes());
             out.push(0);
         }
+        // An empty string set is still two NULs.
+        if strings.is_empty() {
+            out.push(0);
+        }
         out.push(0);
         out
     }
@@ -322,6 +420,20 @@ mod tests {
         assert_eq!(structure.string(5).as_deref(), Some("DIMM A1"));
         // Index zero means "not set", not "first string".
         assert_eq!(structure.string(6), None);
+    }
+
+    #[test]
+    fn splits_a_packed_table() {
+        let mut table = raw(0, &[1, 2], &["Vendor", "1.0"]);
+        table.extend(raw(2, &[0], &[]));
+        table.extend(raw(127, &[], &[]));
+        table.extend(raw(4, &[0], &[]));
+
+        let kinds: Vec<u8> = split(&table).map(|s| s[0]).collect();
+        assert_eq!(kinds, [0, 2]);
+        assert_eq!(split(&table).nth(1).map(<[u8]>::len), Some(7));
+        let bios = Structure::parse(split(&table).next().unwrap()).unwrap();
+        assert_eq!(bios.string(5).as_deref(), Some("1.0"));
     }
 
     #[test]

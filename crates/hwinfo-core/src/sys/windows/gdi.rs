@@ -1,8 +1,8 @@
 //! Display enumeration through GDI.
 //!
 //! `EnumDisplayDevicesW` walks adapters, then the monitor attached to each one.
-//! The monitor's device path carries the EDID PnP identifier, which is the key
-//! used to look the panel up in `ROOT\WMI`.
+//! The monitor's device path names its device instance, under which Windows
+//! keeps a copy of the panel's EDID.
 
 use windows::core::PCWSTR;
 use windows::Win32::Graphics::Gdi::{
@@ -16,10 +16,13 @@ use crate::scan::Ctx;
 use crate::sys::util::from_wide;
 use crate::sys::DisplayNative;
 
-/// A display plus the key used to join it to the WMI monitor tables.
+/// A display plus the keys used to join it to its monitor and its adapter.
 pub struct Found {
     pub display: DisplayNative,
+    /// Monitor device instance, e.g. `DISPLAY\DEL41A8\5&1A2B&UID4353`.
     pub monitor_key: Option<String>,
+    /// Adapter hardware ID, e.g. `PCI\VEN_1002&DEV_73DF&SUBSYS_...`.
+    pub adapter_id: String,
 }
 
 /// Ask `EnumDisplayDevicesW` for the monitor child's device interface path
@@ -27,6 +30,15 @@ pub struct Found {
 const EDD_GET_DEVICE_INTERFACE_NAME: u32 = 0x0000_0001;
 
 pub fn displays(ctx: &mut Ctx) -> Vec<Found> {
+    let out = attached();
+    if out.is_empty() {
+        ctx.warn("display: EnumDisplayDevices returned no attached adapters");
+    }
+    out
+}
+
+/// Every adapter output with a desktop attached.
+pub fn attached() -> Vec<Found> {
     let mut out = Vec::new();
 
     for index in 0.. {
@@ -91,11 +103,8 @@ pub fn displays(ctx: &mut Ctx) -> Vec<Found> {
         out.push(Found {
             display,
             monitor_key: monitor_key(name_ptr),
+            adapter_id: from_wide(&adapter.DeviceID),
         });
-    }
-
-    if out.is_empty() {
-        ctx.warn("display: EnumDisplayDevices returned no attached adapters");
     }
 
     out
@@ -110,8 +119,7 @@ fn settings(device: PCWSTR, which: ENUM_DISPLAY_SETTINGS_MODE) -> Option<DEVMODE
     ok.as_bool().then_some(mode)
 }
 
-/// The EDID identity of the monitor attached to `adapter`, normalised to match
-/// a WMI `InstanceName`.
+/// The device instance of the monitor attached to `adapter`.
 fn monitor_key(adapter: PCWSTR) -> Option<String> {
     let mut monitor = DISPLAY_DEVICEW {
         cb: std::mem::size_of::<DISPLAY_DEVICEW>() as u32,

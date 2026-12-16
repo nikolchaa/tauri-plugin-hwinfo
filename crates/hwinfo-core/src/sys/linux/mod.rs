@@ -17,9 +17,9 @@ use crate::models::*;
 use crate::scan::gpu::blank_gpu;
 use crate::scan::{clean, to_mb, Ctx};
 
-mod dmi;
 mod drm;
-mod edid;
+
+use super::{edid, smbios};
 
 const DMI: &str = "/sys/class/dmi/id";
 const CPU_ROOT: &str = "/sys/devices/system/cpu";
@@ -211,9 +211,9 @@ fn parse_size_kb(raw: &str) -> Option<u32> {
 }
 
 /// Firmware's own view of each package, in package order.
-fn firmware_processors(ctx: &mut Ctx) -> Vec<dmi::Processor> {
-    let processors = dmi::processors();
-    if processors.is_empty() && !dmi::readable() {
+fn firmware_processors(ctx: &mut Ctx) -> Vec<smbios::Processor> {
+    let processors = smbios::processors();
+    if processors.is_empty() && !smbios::readable() {
         ctx.warn(
             "cpu: socket designation and rated clock come from SMBIOS, which is readable only by \
              root on Linux",
@@ -951,7 +951,7 @@ pub fn memory(ctx: &mut Ctx) -> MemoryNative {
     // Slot occupancy comes from a much smaller structure than the per-module
     // inventory, so it is offered at every level — as far as SMBIOS allows,
     // which on Linux means root either way.
-    let slots_total = dmi::memory_slots();
+    let slots_total = smbios::memory_slots();
     let empty = |slots_total| MemoryNative {
         modules: Vec::new(),
         slots_total,
@@ -962,9 +962,9 @@ pub fn memory(ctx: &mut Ctx) -> MemoryNative {
         return empty(slots_total);
     }
 
-    let devices = dmi::memory_devices();
+    let devices = smbios::memory_devices();
     if devices.is_empty() {
-        if !dmi::readable() {
+        if !smbios::readable() {
             ctx.warn(
                 "memory modules: the SMBIOS tables under /sys/firmware/dmi are readable only by \
                  root, so per-DIMM detail was omitted",
@@ -975,22 +975,7 @@ pub fn memory(ctx: &mut Ctx) -> MemoryNative {
 
     let modules: Vec<MemoryModule> = devices
         .into_iter()
-        .map(|d| MemoryModule {
-            slot: d.locator,
-            bank: d.bank_locator,
-            manufacturer: d.manufacturer,
-            part_number: d.part_number,
-            capacity_mb: d.capacity_mb,
-            speed_mts: d.speed_mts,
-            configured_speed_mts: d.configured_speed_mts,
-            memory_type: d.memory_type.map(str::to_string),
-            form_factor: d.form_factor.map(str::to_string),
-            voltage_mv: d.voltage_mv,
-            rank: d.rank,
-            data_width_bits: d.data_width_bits,
-            total_width_bits: d.total_width_bits,
-            serial: d.serial,
-        })
+        .map(smbios::MemoryDevice::into_module)
         .collect();
 
     MemoryNative {

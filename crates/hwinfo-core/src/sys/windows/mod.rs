@@ -1,26 +1,31 @@
 //! Windows backend.
 //!
+//! Everything below the full detail level comes from direct reads: the SMBIOS
+//! table, the registry, DXGI, GDI and the configuration manager. WMI serves
+//! the same data from the same sources, but opening a connection costs more
+//! than all of those reads together, so it is kept for the physical disk and
+//! network adapter inventory, which has no cheaper public source.
+//!
 //! WMI is reached through COM directly rather than by shelling out to
 //! PowerShell: it is roughly two orders of magnitude faster and never flashes a
 //! console window in a packaged app.
-//!
-//! Where WMI is known to lie, a native API is used instead - most notably
-//! `Win32_VideoController::AdapterRAM`, a `uint32` that silently wraps for any
-//! adapter with 4 GiB or more of VRAM. DXGI reports the real figure.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 
+use windows::Win32::System::Threading::{IsProcessorFeaturePresent, PF_VIRT_FIRMWARE_ENABLED};
 use wmi::{Variant, WMIConnection};
 
-use super::util::pnp_vendor;
-use super::{CpuNative, DisplayNative, MemoryNative, NetNative, OsNative};
+use super::smbios::{self, Structure};
+use super::{edid, CpuNative, DisplayNative, MemoryNative, NetNative, OsNative};
 use crate::models::*;
 use crate::scan::{clean, to_mb, Ctx};
 
+mod devices;
 mod dxgi;
 mod gdi;
 mod registry;
+mod topology;
 
 type Row = HashMap<String, Variant>;
 
@@ -106,11 +111,6 @@ fn query_where(
 trait RowExt {
     fn text(&self, key: &str) -> Option<String>;
     fn number(&self, key: &str) -> Option<u64>;
-    fn flag(&self, key: &str) -> Option<bool>;
-    fn numbers(&self, key: &str) -> Vec<u64>;
-    /// A `uint16[]` property holding a NUL-padded string, as the monitor EDID
-    /// classes use.
-    fn wide_string(&self, key: &str) -> Option<String>;
 }
 
 impl RowExt for Row {
@@ -136,40 +136,6 @@ impl RowExt for Row {
             _ => None,
         }
     }
-
-    fn flag(&self, key: &str) -> Option<bool> {
-        match self.get(key)? {
-            Variant::Bool(v) => Some(*v),
-            _ => None,
-        }
-    }
-
-    fn numbers(&self, key: &str) -> Vec<u64> {
-        match self.get(key) {
-            Some(Variant::Array(items)) => items
-                .iter()
-                .filter_map(|v| match v {
-                    Variant::UI1(n) => Some(*n as u64),
-                    Variant::UI2(n) => Some(*n as u64),
-                    Variant::UI4(n) => Some(*n as u64),
-                    Variant::UI8(n) => Some(*n),
-                    Variant::I4(n) => u64::try_from(*n).ok(),
-                    _ => None,
-                })
-                .collect(),
-            _ => Vec::new(),
-        }
-    }
-
-    fn wide_string(&self, key: &str) -> Option<String> {
-        let chars: Vec<u16> = self
-            .numbers(key)
-            .into_iter()
-            .map(|n| n as u16)
-            .take_while(|&c| c != 0)
-            .collect();
-        clean(String::from_utf16_lossy(&chars))
-    }
 }
 
 fn scalar_to_string(v: &Variant) -> Option<String> {
@@ -190,73 +156,71 @@ fn scalar_to_string(v: &Variant) -> Option<String> {
     })
 }
 
-/// WMI dates are `yyyymmddHHMMSS.ffffff±UUU`; callers only ever want the day.
-fn wmi_date(raw: &str) -> Option<String> {
-    if raw.len() < 8 || !raw[..8].bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    Some(format!("{}-{}-{}", &raw[0..4], &raw[4..6], &raw[6..8]))
-}
-
 // ---------------------------------------------------------------------------
 // CPU
 // ---------------------------------------------------------------------------
 
-pub fn cpu(ctx: &mut Ctx) -> Vec<CpuNative> {
-    query(
-        ctx,
-        "ROOT\\CIMV2",
-        "Win32_Processor",
-        &[
-            "Manufacturer",
-            "Name",
-            "SocketDesignation",
-            "NumberOfCores",
-            "NumberOfLogicalProcessors",
-            "MaxClockSpeed",
-            "CurrentClockSpeed",
-            "L2CacheSize",
-            "L3CacheSize",
-            "VirtualizationFirmwareEnabled",
-            "VMMonitorModeExtensions",
-            "ProcessorId",
-        ],
-        "cpu",
-    )
-    .iter()
-    .map(|row| CpuNative {
-        manufacturer: row.text("Manufacturer"),
-        model: row.text("Name"),
-        socket: row.text("SocketDesignation"),
-        physical_cores: row.number("NumberOfCores").map(|v| v as u32),
-        threads: row.number("NumberOfLogicalProcessors").map(|v| v as u32),
-        // `MaxClockSpeed` is a misnomer: Windows publishes the *base* clock
-        // there, both on Intel and AMD. Report it as such and let `build` raise
-        // `max_frequency` past it when a core is observed boosting.
-        base_frequency: row.number("MaxClockSpeed").map(|v| v as u32),
-        max_frequency: row.number("MaxClockSpeed").map(|v| v as u32),
-        current_frequency: row.number("CurrentClockSpeed").map(|v| v as u32),
-        // Win32_Processor reports L2/L3 in KiB but has no L1 field at all;
-        // CPUID fills those in.
-        l1d_kb: None,
-        l1i_kb: None,
-        l2_kb: row.number("L2CacheSize").map(|v| v as u32),
-        l3_kb: row.number("L3CacheSize").map(|v| v as u32),
-        // Either flag being set means the hardware exposes virtualisation.
-        // `VirtualizationFirmwareEnabled` reads false on a host running
-        // Hyper-V or VBS, where the extensions are held by the root partition.
-        virtualization: match (
-            row.flag("VirtualizationFirmwareEnabled"),
-            row.flag("VMMonitorModeExtensions"),
-        ) {
-            (None, None) => None,
-            (a, b) => Some(a.unwrap_or(false) || b.unwrap_or(false)),
-        },
-        microcode: registry::microcode_revision(),
-        temperature_c: None,
-        serial: row.text("ProcessorId"),
-    })
-    .collect()
+pub fn cpu(_ctx: &mut Ctx) -> Vec<CpuNative> {
+    let packages = topology::packages();
+    // Status bit 6 says whether the socket holds a processor at all.
+    let sockets: Vec<Option<String>> = smbios::structures(4)
+        .iter()
+        .filter(|s| s.byte(0x18).is_none_or(|status| status & 0x40 != 0))
+        .map(|s| s.string(0x04))
+        .collect();
+    // `Win32_Processor` calls the rated clock `MaxClockSpeed`, but it is the
+    // base clock on both Intel and AMD. `build` raises `max_frequency` past it
+    // when a core is observed boosting.
+    let clocks = topology::clocks();
+    let model = registry::processor("ProcessorNameString");
+    let manufacturer = registry::processor("VendorIdentifier");
+    let microcode = registry::microcode_revision();
+    // Reads false on a host running Hyper-V or VBS, where the root partition
+    // holds the extensions; `build` also asks CPUID.
+    let virtualization = unsafe { IsProcessorFeaturePresent(PF_VIRT_FIRMWARE_ENABLED) }.as_bool();
+    let serial = processor_id();
+
+    (0..packages.len().max(1))
+        .map(|i| {
+            let package = packages.get(i);
+            CpuNative {
+                manufacturer: manufacturer.clone(),
+                model: model.clone(),
+                socket: sockets.get(i).cloned().flatten(),
+                physical_cores: package.map(|p| p.cores).filter(|&n| n > 0),
+                threads: package.map(|p| p.threads).filter(|&n| n > 0),
+                base_frequency: clocks.map(|(max, _)| max),
+                max_frequency: clocks.map(|(max, _)| max),
+                current_frequency: clocks.map(|(_, current)| current).filter(|&n| n > 0),
+                // CPUID fills in L1.
+                l1d_kb: None,
+                l1i_kb: None,
+                l2_kb: package.map(|p| p.l2_kb).filter(|&n| n > 0),
+                l3_kb: package.map(|p| p.l3_kb).filter(|&n| n > 0),
+                virtualization: Some(virtualization),
+                microcode: microcode.clone(),
+                temperature_c: None,
+                serial: serial.clone(),
+            }
+        })
+        .collect()
+}
+
+/// What `Win32_Processor` calls `ProcessorId`: CPUID leaf 1's EDX, then EAX.
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+fn processor_id() -> Option<String> {
+    #[cfg(target_arch = "x86")]
+    use std::arch::x86::__cpuid;
+    #[cfg(target_arch = "x86_64")]
+    use std::arch::x86_64::__cpuid;
+
+    let leaf = __cpuid(1);
+    Some(format!("{:08X}{:08X}", leaf.edx, leaf.eax))
+}
+
+#[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
+fn processor_id() -> Option<String> {
+    None
 }
 
 // ---------------------------------------------------------------------------
@@ -265,52 +229,46 @@ pub fn cpu(ctx: &mut Ctx) -> Vec<CpuNative> {
 
 pub fn gpus(ctx: &mut Ctx) -> Vec<Gpu> {
     let mut gpus = dxgi::adapters(ctx);
-    let controllers = query(
-        ctx,
-        "ROOT\\CIMV2",
-        "Win32_VideoController",
-        &[
-            "PNPDeviceID",
-            "DriverVersion",
-            "DriverDate",
-            "AdapterCompatibility",
-            "CurrentHorizontalResolution",
-            "CurrentVerticalResolution",
-            "CurrentRefreshRate",
-        ],
-        "gpu",
-    );
+    if gpus.is_empty() {
+        return gpus;
+    }
+    let drivers = devices::display_adapters();
+    let outputs = gdi::attached();
 
     for gpu in &mut gpus {
-        // PNPDeviceID looks like `PCI\VEN_1002&DEV_73A5&SUBSYS_...`, which is
-        // the only reliable way to tie a WMI controller to a DXGI adapter.
-        let matched = controllers.iter().find(|row| {
-            row.text("PNPDeviceID").is_some_and(|id| {
-                let id = id.to_ascii_uppercase();
-                gpu.vendor_id.zip(gpu.device_id).is_some_and(|(v, d)| {
-                    id.contains(&format!("VEN_{v:04X}")) && id.contains(&format!("DEV_{d:04X}"))
-                })
-            })
-        });
+        let Some((vendor, device)) = gpu.vendor_id.zip(gpu.device_id) else {
+            continue;
+        };
+        // Hardware IDs look like `PCI\VEN_1002&DEV_73A5&SUBSYS_...`, the only
+        // reliable way to tie a device or an output back to a DXGI adapter.
+        let ven = format!("VEN_{vendor:04X}");
+        let dev = format!("DEV_{device:04X}");
+        let matches = |id: &str| {
+            let id = id.to_ascii_uppercase();
+            id.contains(&ven) && id.contains(&dev)
+        };
 
-        let Some(row) = matched else { continue };
-
-        gpu.driver_version = row.text("DriverVersion");
-        gpu.driver_date = row.text("DriverDate").as_deref().and_then(wmi_date);
-        if gpu.manufacturer == "Unknown" {
-            gpu.manufacturer = row
-                .text("AdapterCompatibility")
-                .unwrap_or_else(|| "Unknown".into());
+        if let Some(driver) = drivers.iter().find(|d| matches(&d.instance)) {
+            gpu.driver_version = driver.version.clone();
+            gpu.driver_date = driver.date.clone();
+            if gpu.manufacturer == "Unknown" {
+                if let Some(provider) = &driver.provider {
+                    gpu.manufacturer = provider.clone();
+                }
+            }
         }
 
-        let width = row.number("CurrentHorizontalResolution");
-        let height = row.number("CurrentVerticalResolution");
-        if let (Some(w), Some(h)) = (width, height) {
-            if w > 0 && h > 0 {
+        let mine: Vec<_> = outputs.iter().filter(|o| matches(&o.adapter_id)).collect();
+        let output = mine
+            .iter()
+            .find(|o| o.display.is_primary == Some(true))
+            .or(mine.first());
+        if let Some(display) = output.map(|o| &o.display) {
+            if let (Some(width), Some(height)) = (display.width, display.height) {
                 gpu.current_resolution = Some(Resolution {
-                    width: w as u32,
-                    height: h as u32,
-                    refresh_rate_hz: row.number("CurrentRefreshRate").map(|v| v as f64),
+                    width,
+                    height,
+                    refresh_rate_hz: display.refresh_rate_hz,
                 });
             }
         }
@@ -369,21 +327,7 @@ pub fn hip(_ctx: &mut Ctx) -> crate::scan::compute::Hip {
 // ---------------------------------------------------------------------------
 
 pub fn memory(ctx: &mut Ctx) -> MemoryNative {
-    // Slot occupancy comes from a separate, much cheaper class than the
-    // per-module inventory, and "is there a free slot" is the most broadly
-    // useful thing here - so it stays available at every detail level.
-    let slots_total = query(
-        ctx,
-        "ROOT\\CIMV2",
-        "Win32_PhysicalMemoryArray",
-        &["MemoryDevices"],
-        "memory slots",
-    )
-    .iter()
-    .filter_map(|row| row.number("MemoryDevices"))
-    .map(|v| v as u32)
-    .max();
-
+    let slots_total = smbios::memory_slots();
     if !ctx.wants(DetailLevel::Full) {
         return MemoryNative {
             modules: Vec::new(),
@@ -392,119 +336,15 @@ pub fn memory(ctx: &mut Ctx) -> MemoryNative {
         };
     }
 
-    let modules = query(
-        ctx,
-        "ROOT\\CIMV2",
-        "Win32_PhysicalMemory",
-        &[
-            "DeviceLocator",
-            "BankLabel",
-            "Manufacturer",
-            "PartNumber",
-            "Capacity",
-            "Speed",
-            "ConfiguredClockSpeed",
-            "SMBIOSMemoryType",
-            "FormFactor",
-            "ConfiguredVoltage",
-            "DataWidth",
-            "TotalWidth",
-            "SerialNumber",
-        ],
-        "memory modules",
-    )
-    .iter()
-    .map(|row| MemoryModule {
-        slot: row.text("DeviceLocator"),
-        bank: row.text("BankLabel"),
-        manufacturer: row.text("Manufacturer"),
-        part_number: row.text("PartNumber"),
-        capacity_mb: row.number("Capacity").map(to_mb),
-        speed_mts: row.number("Speed").map(|v| v as u32),
-        configured_speed_mts: row.number("ConfiguredClockSpeed").map(|v| v as u32),
-        memory_type: row
-            .number("SMBIOSMemoryType")
-            .and_then(smbios_memory_type)
-            .map(str::to_string),
-        form_factor: row
-            .number("FormFactor")
-            .and_then(form_factor)
-            .map(str::to_string),
-        voltage_mv: row.number("ConfiguredVoltage").map(|v| v as u32),
-        rank: None,
-        data_width_bits: row.number("DataWidth").map(|v| v as u32),
-        total_width_bits: row.number("TotalWidth").map(|v| v as u32),
-        serial: row.text("SerialNumber"),
-    })
-    .collect::<Vec<_>>();
-
+    let modules: Vec<MemoryModule> = smbios::memory_devices()
+        .into_iter()
+        .map(smbios::MemoryDevice::into_module)
+        .collect();
     MemoryNative {
         slots_used: Some(modules.len() as u32),
         modules,
         slots_total,
     }
-}
-
-/// SMBIOS 7.18.2 memory type codes.
-fn smbios_memory_type(code: u64) -> Option<&'static str> {
-    Some(match code {
-        2 => "DRAM",
-        5 => "EDO",
-        9 => "RAM",
-        10 => "ROM",
-        17 => "SDRAM",
-        18 => "EDRAM",
-        20 => "DDR",
-        21 => "DDR2",
-        22 => "DDR2 FB-DIMM",
-        24 => "DDR3",
-        25 => "FBD2",
-        26 => "DDR4",
-        27 => "LPDDR",
-        28 => "LPDDR2",
-        29 => "LPDDR3",
-        30 => "LPDDR4",
-        31 => "Logical non-volatile device",
-        32 => "HBM",
-        33 => "HBM2",
-        34 => "DDR5",
-        35 => "LPDDR5",
-        36 => "HBM3",
-        _ => return None,
-    })
-}
-
-/// `Win32_PhysicalMemory::FormFactor` codes.
-///
-/// These are the CIM values, which are *not* the SMBIOS 7.18.1 codes the same
-/// field uses on Linux - SODIMM is 12 here and 13 there, so a shared table
-/// would label every laptop's memory as RIMM.
-fn form_factor(code: u64) -> Option<&'static str> {
-    Some(match code {
-        2 => "SIP",
-        3 => "DIP",
-        4 => "ZIP",
-        5 => "SOJ",
-        6 => "Proprietary",
-        7 => "SIMM",
-        8 => "DIMM",
-        9 => "TSOP",
-        10 => "PGA",
-        11 => "RIMM",
-        12 => "SODIMM",
-        13 => "SRIMM",
-        14 => "SMD",
-        15 => "SSMP",
-        16 => "QFP",
-        17 => "TQFP",
-        18 => "SOIC",
-        19 => "LCC",
-        20 => "PLCC",
-        21 => "BGA",
-        22 => "FPBGA",
-        23 => "LGA",
-        _ => return None,
-    })
 }
 
 // ---------------------------------------------------------------------------
@@ -670,87 +510,34 @@ pub fn network(ctx: &mut Ctx) -> HashMap<String, NetNative> {
 // ---------------------------------------------------------------------------
 
 pub fn displays(ctx: &mut Ctx) -> Vec<DisplayNative> {
-    let found = gdi::displays(ctx);
-
-    let ids = query(
-        ctx,
-        "ROOT\\WMI",
-        "WmiMonitorID",
-        &[
-            "InstanceName",
-            "ManufacturerName",
-            "UserFriendlyName",
-            "SerialNumberID",
-            "YearOfManufacture",
-        ],
-        "monitor EDID",
-    );
-    let params = query(
-        ctx,
-        "ROOT\\WMI",
-        "WmiMonitorBasicDisplayParams",
-        &[
-            "InstanceName",
-            "MaxHorizontalImageSize",
-            "MaxVerticalImageSize",
-            "VideoInputType",
-        ],
-        "monitor size",
-    );
-
-    found
+    gdi::displays(ctx)
         .into_iter()
         .map(|entry| {
             let mut display = entry.display;
-
-            // GDI hands back `\\?\DISPLAY#DEL41A8#5&1a2b&UID4353#{guid}`; WMI
-            // keys the same monitor as `DISPLAY\DEL41A8\5&1a2b&UID4353_0`.
-            let Some(key) = entry.monitor_key.as_deref() else {
+            let Some(bytes) = entry
+                .monitor_key
+                .as_deref()
+                .and_then(registry::monitor_edid)
+            else {
                 return display;
             };
-
-            if let Some(row) = ids.iter().find(|r| instance_matches(r, key)) {
-                display.manufacturer = row
-                    .wide_string("ManufacturerName")
-                    .map(|code| pnp_vendor(&code).map(str::to_string).unwrap_or(code));
-                display.model = row.wide_string("UserFriendlyName");
-                display.serial = row.wide_string("SerialNumberID");
-                display.manufacture_year = row.number("YearOfManufacture").map(|v| v as u32);
+            edid::apply(&bytes, &mut display);
+            // Byte 20, bit 7: digital input. Only legacy VGA panels clear it,
+            // and those are never built in.
+            if bytes.get(20).is_some_and(|b| b & 0x80 == 0) {
+                display.is_internal = Some(false);
             }
-
-            if let Some(row) = params.iter().find(|r| instance_matches(r, key)) {
-                // EDID stores physical size in whole centimetres.
-                display.physical_width_mm = row
-                    .number("MaxHorizontalImageSize")
-                    .filter(|&v| v > 0)
-                    .map(|cm| (cm * 10) as u32);
-                display.physical_height_mm = row
-                    .number("MaxVerticalImageSize")
-                    .filter(|&v| v > 0)
-                    .map(|cm| (cm * 10) as u32);
-                // EDID marks the video input as digital or analog. Every
-                // external panel worth the name is digital these days, so this
-                // only reliably flags legacy VGA-attached monitors as external.
-                if row.flag("VideoInputType") == Some(false) {
-                    display.is_internal = Some(false);
-                }
-            }
-
             display
         })
         .collect()
 }
 
-fn instance_matches(row: &Row, monitor_key: &str) -> bool {
-    row.text("InstanceName")
-        .is_some_and(|instance| normalise_instance(&instance) == monitor_key)
-}
-
-/// Reduce a WMI `InstanceName` or a GDI device interface path to a common form.
+/// Reduce a GDI device interface path (`\\?\DISPLAY#DEL41A8#5&1a2b&UID4353#{guid}`)
+/// or a WMI `InstanceName` (`DISPLAY\DEL41A8\5&1a2b&UID4353_0`) to the device
+/// instance both name.
 fn normalise_instance(raw: &str) -> String {
     let upper = raw.to_ascii_uppercase().replace('#', "\\");
     let without_prefix = upper.trim_start_matches("\\\\?\\");
-    // Drop the trailing interface GUID (GDI) or `_0` suffix (WMI).
     let core = without_prefix
         .split_once("\\{")
         .map(|(head, _)| head)
@@ -764,120 +551,103 @@ fn normalise_instance(raw: &str) -> String {
 // Board / firmware
 // ---------------------------------------------------------------------------
 
-pub fn board(ctx: &mut Ctx) -> Board {
-    let base = query(
-        ctx,
-        "ROOT\\CIMV2",
-        "Win32_BaseBoard",
-        &["Manufacturer", "Product", "Version", "SerialNumber", "Tag"],
-        "board",
-    );
-    let bios_rows = query(
-        ctx,
-        "ROOT\\CIMV2",
-        "Win32_BIOS",
-        &[
-            "Manufacturer",
-            "SMBIOSBIOSVersion",
-            "Version",
-            "ReleaseDate",
-            "SMBIOSMajorVersion",
-            "SMBIOSMinorVersion",
-            "SerialNumber",
-        ],
-        "bios",
-    );
-    let enclosure = query(
-        ctx,
-        "ROOT\\CIMV2",
-        "Win32_SystemEnclosure",
-        &[
-            "Manufacturer",
-            "ChassisTypes",
-            "Version",
-            "SerialNumber",
-            "SMBIOSAssetTag",
-        ],
-        "chassis",
-    );
-    let computer = query(
-        ctx,
-        "ROOT\\CIMV2",
-        "Win32_ComputerSystem",
-        &[
-            "Manufacturer",
-            "Model",
-            "SystemFamily",
-            "SystemSKUNumber",
-            "UserName",
-        ],
-        "system",
-    );
-    let product = query(
-        ctx,
-        "ROOT\\CIMV2",
-        "Win32_ComputerSystemProduct",
-        &["Version", "UUID", "IdentifyingNumber", "Name"],
-        "system identity",
-    );
+pub fn board(_ctx: &mut Ctx) -> Board {
+    let first = |kind: u8| smbios::structures(kind).into_iter().next();
+    let firmware = first(0);
+    let system = first(1);
+    let base = first(2);
+    let enclosure = first(3);
+    let text = |s: &Option<Structure>, offset: usize| s.as_ref().and_then(|s| s.string(offset));
 
-    let board_row = base.first();
-    let bios_row = bios_rows.first();
-    let enclosure_row = enclosure.first();
-    let computer_row = computer.first();
-    let product_row = product.first();
-
+    let version = smbios::version();
     let bios = Bios {
-        vendor: bios_row.and_then(|r| r.text("Manufacturer")),
-        version: bios_row.and_then(|r| r.text("SMBIOSBIOSVersion").or_else(|| r.text("Version"))),
-        release_date: bios_row
-            .and_then(|r| r.text("ReleaseDate"))
-            .as_deref()
-            .and_then(wmi_date),
+        vendor: text(&firmware, 0x04),
+        version: text(&firmware, 0x05),
+        release_date: text(&firmware, 0x08).as_deref().and_then(bios_date),
         mode: registry::firmware_type(),
         secure_boot_enabled: registry::secure_boot_enabled(),
-        smbios_version: bios_row.and_then(|r| {
-            let major = r.number("SMBIOSMajorVersion")?;
-            let minor = r.number("SMBIOSMinorVersion")?;
-            Some(format!("{major}.{minor}"))
-        }),
+        smbios_version: version.map(|(major, minor)| format!("{major}.{minor}")),
     };
 
     let chassis = Chassis {
-        manufacturer: enclosure_row.and_then(|r| r.text("Manufacturer")),
-        kind: enclosure_row
-            .map(|r| r.numbers("ChassisTypes"))
-            .and_then(|types| types.first().copied())
-            .and_then(chassis_type)
+        manufacturer: text(&enclosure, 0x04),
+        kind: enclosure
+            .as_ref()
+            .and_then(|s| s.byte(0x05))
+            .and_then(|kind| chassis_type(u64::from(kind & 0x7F)))
             .map(str::to_string),
-        version: enclosure_row.and_then(|r| r.text("Version")),
-        serial: enclosure_row.and_then(|r| r.text("SerialNumber")),
+        version: text(&enclosure, 0x06),
+        serial: text(&enclosure, 0x07),
     };
 
-    let system = SystemIdentity {
-        manufacturer: computer_row.and_then(|r| r.text("Manufacturer")),
-        product: computer_row.and_then(|r| r.text("Model")),
-        version: product_row.and_then(|r| r.text("Version")),
-        family: computer_row.and_then(|r| r.text("SystemFamily")),
-        sku: computer_row.and_then(|r| r.text("SystemSKUNumber")),
-        uuid: product_row.and_then(|r| r.text("UUID")),
-        serial: product_row
-            .and_then(|r| r.text("IdentifyingNumber"))
-            .or_else(|| bios_row.and_then(|r| r.text("SerialNumber"))),
+    let identity = SystemIdentity {
+        manufacturer: text(&system, 0x04),
+        product: text(&system, 0x05),
+        version: text(&system, 0x06),
+        family: text(&system, 0x1A),
+        sku: text(&system, 0x19),
+        uuid: system
+            .as_ref()
+            .and_then(|s| system_uuid(s, version.unwrap_or((0, 0)))),
+        serial: text(&system, 0x07),
     };
 
     Board {
-        manufacturer: board_row.and_then(|r| r.text("Manufacturer")),
-        product: board_row.and_then(|r| r.text("Product")),
-        version: board_row.and_then(|r| r.text("Version")),
-        serial: board_row.and_then(|r| r.text("SerialNumber")),
-        asset_tag: board_row
-            .and_then(|r| r.text("Tag"))
-            .or_else(|| enclosure_row.and_then(|r| r.text("SMBIOSAssetTag"))),
+        manufacturer: text(&base, 0x04),
+        product: text(&base, 0x05),
+        version: text(&base, 0x06),
+        serial: text(&base, 0x07),
+        asset_tag: text(&enclosure, 0x08).or_else(|| text(&base, 0x08)),
         bios,
         chassis,
-        system,
+        system: identity,
     }
+}
+
+/// SMBIOS dates are `MM/DD/YYYY`, or `MM/DD/YY` on firmware older than 2.3.
+fn bios_date(raw: &str) -> Option<String> {
+    let mut parts = raw.trim().split('/');
+    let (month, day, year) = (parts.next()?, parts.next()?, parts.next()?);
+    let number = |p: &str| {
+        p.bytes()
+            .all(|b| b.is_ascii_digit())
+            .then(|| p.parse::<u32>().ok())
+            .flatten()
+    };
+    let (month, day) = (number(month)?, number(day)?);
+    let year = match year.len() {
+        4 => number(year)?,
+        2 => 1900 + number(year)?,
+        _ => return None,
+    };
+    ((1..=12).contains(&month) && (1..=31).contains(&day))
+        .then(|| format!("{year:04}-{month:02}-{day:02}"))
+}
+
+/// The system UUID at 0x08. From SMBIOS 2.6 the first three fields are stored
+/// little-endian; all zeroes means unset and all ones means absent.
+fn system_uuid(system: &Structure, version: (u8, u8)) -> Option<String> {
+    let raw = system.bytes(0x08, 16)?;
+    if raw.iter().all(|&x| x == 0) || raw.iter().all(|&x| x == 0xFF) {
+        return None;
+    }
+    let mut b: [u8; 16] = raw.try_into().ok()?;
+    if version >= (2, 6) {
+        b[0..4].reverse();
+        b[4..6].reverse();
+        b[6..8].reverse();
+    }
+    let hex = |range: std::ops::Range<usize>| -> String {
+        b[range].iter().map(|x| format!("{x:02X}")).collect()
+    };
+    Some(format!(
+        "{}-{}-{}-{}-{}",
+        hex(0..4),
+        hex(4..6),
+        hex(6..8),
+        hex(8..10),
+        hex(10..16)
+    ))
 }
 
 /// SMBIOS 7.4.1 chassis type codes.
@@ -918,15 +688,8 @@ fn chassis_type(code: u64) -> Option<&'static str> {
 // OS
 // ---------------------------------------------------------------------------
 
-pub fn os(ctx: &mut Ctx) -> OsNative {
-    let computer = query(
-        ctx,
-        "ROOT\\CIMV2",
-        "Win32_ComputerSystem",
-        &["Manufacturer", "Model", "UserName"],
-        "os",
-    );
-    let computer_row = computer.first();
+pub fn os(_ctx: &mut Ctx) -> OsNative {
+    let system = smbios::structures(1).into_iter().next();
 
     // The registry carries the update-build revision and the marketing release
     // label ("24H2"), neither of which WMI exposes.
@@ -944,14 +707,29 @@ pub fn os(ctx: &mut Ctx) -> OsNative {
         build,
         edition: registry::current_version("EditionID"),
         codename: registry::current_version("DisplayVersion"),
-        virtualization: computer_row.and_then(|r| {
-            let model = r.text("Model")?;
-            let manufacturer = r.text("Manufacturer").unwrap_or_default();
+        virtualization: system.as_ref().and_then(|s| {
+            let model = s.string(0x05)?;
+            let manufacturer = s.string(0x04).unwrap_or_default();
             detect_hypervisor(&manufacturer, &model).map(str::to_string)
         }),
         machine_id: registry::machine_guid(),
-        user: computer_row.and_then(|r| r.text("UserName")),
+        user: user_name(),
     }
+}
+
+/// `DOMAIN\user`, the form `Win32_ComputerSystem` reports.
+fn user_name() -> Option<String> {
+    use windows::core::PWSTR;
+    use windows::Win32::System::WindowsProgramming::GetUserNameW;
+
+    let mut buffer = [0u16; 257];
+    let mut len = buffer.len() as u32;
+    unsafe { GetUserNameW(Some(PWSTR(buffer.as_mut_ptr())), &mut len) }.ok()?;
+    let user = clean(super::util::from_wide(&buffer))?;
+    Some(match std::env::var("USERDOMAIN").ok().and_then(clean) {
+        Some(domain) => format!("{domain}\\{user}"),
+        None => user,
+    })
 }
 
 /// Recognise the machine as virtual from the identity the hypervisor stamps
@@ -970,4 +748,507 @@ fn detect_hypervisor(manufacturer: &str, model: &str) -> Option<&'static str> {
         }
         _ => return None,
     })
+}
+
+/// The direct reads above replaced WMI queries. These run both and compare,
+/// so a disagreement shows up on a real machine rather than in a bug report.
+/// Identifiers are compared but never printed.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Default)]
+    struct Differences(Vec<String>);
+
+    impl Differences {
+        fn check<T: PartialEq + std::fmt::Debug>(&mut self, what: &str, wmi: T, native: T) {
+            if wmi != native {
+                self.0.push(format!(
+                    "{what}: WMI says {wmi:?}, the native read {native:?}"
+                ));
+            }
+        }
+
+        fn check_private<T: PartialEq>(&mut self, what: &str, wmi: T, native: T) {
+            if wmi != native {
+                self.0.push(format!("{what} differs"));
+            }
+        }
+
+        fn finish(self) {
+            assert!(self.0.is_empty(), "\n{}", self.0.join("\n"));
+        }
+    }
+
+    fn wmi(namespace: &str, class: &str, columns: &[&str]) -> Vec<Row> {
+        let mut ctx = Ctx::new(ScanMode::Unsafe, DetailLevel::Full);
+        let rows = query(&mut ctx, namespace, class, columns, "test");
+        assert!(
+            ctx.into_warnings().is_empty(),
+            "WMI query for {class} failed"
+        );
+        rows
+    }
+
+    fn first(class: &str, columns: &[&str]) -> Row {
+        wmi("ROOT\\CIMV2", class, columns)
+            .into_iter()
+            .next()
+            .unwrap_or_default()
+    }
+
+    fn numbers(row: &Row, key: &str) -> Vec<u64> {
+        match row.get(key) {
+            Some(Variant::Array(items)) => items
+                .iter()
+                .filter_map(|v| match v {
+                    Variant::UI1(n) => Some(u64::from(*n)),
+                    Variant::UI2(n) => Some(u64::from(*n)),
+                    Variant::UI4(n) => Some(u64::from(*n)),
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    fn wide_string(row: &Row, key: &str) -> Option<String> {
+        let chars: Vec<u16> = numbers(row, key)
+            .into_iter()
+            .map(|n| n as u16)
+            .take_while(|&c| c != 0)
+            .collect();
+        clean(String::from_utf16_lossy(&chars))
+    }
+
+    fn wmi_date(raw: Option<String>) -> Option<String> {
+        let raw = raw?;
+        let digits = raw.get(..8)?;
+        digits
+            .bytes()
+            .all(|b| b.is_ascii_digit())
+            .then(|| format!("{}-{}-{}", &raw[0..4], &raw[4..6], &raw[6..8]))
+    }
+
+    #[test]
+    fn board_matches_wmi() {
+        let native = board(&mut Ctx::new(ScanMode::Unsafe, DetailLevel::Summary));
+        let mut diff = Differences::default();
+
+        let base = first(
+            "Win32_BaseBoard",
+            &["Manufacturer", "Product", "Version", "SerialNumber"],
+        );
+        diff.check(
+            "board manufacturer",
+            base.text("Manufacturer"),
+            native.manufacturer,
+        );
+        diff.check("board product", base.text("Product"), native.product);
+        diff.check("board version", base.text("Version"), native.version);
+        diff.check_private("board serial", base.text("SerialNumber"), native.serial);
+
+        let bios = first(
+            "Win32_BIOS",
+            &[
+                "Manufacturer",
+                "SMBIOSBIOSVersion",
+                "ReleaseDate",
+                "SMBIOSMajorVersion",
+                "SMBIOSMinorVersion",
+            ],
+        );
+        diff.check("BIOS vendor", bios.text("Manufacturer"), native.bios.vendor);
+        diff.check(
+            "BIOS version",
+            bios.text("SMBIOSBIOSVersion"),
+            native.bios.version,
+        );
+        diff.check(
+            "BIOS date",
+            wmi_date(bios.text("ReleaseDate")),
+            native.bios.release_date,
+        );
+        diff.check(
+            "SMBIOS version",
+            bios.number("SMBIOSMajorVersion")
+                .zip(bios.number("SMBIOSMinorVersion"))
+                .map(|(major, minor)| format!("{major}.{minor}")),
+            native.bios.smbios_version,
+        );
+
+        let enclosure = first(
+            "Win32_SystemEnclosure",
+            &[
+                "Manufacturer",
+                "ChassisTypes",
+                "Version",
+                "SerialNumber",
+                "SMBIOSAssetTag",
+            ],
+        );
+        diff.check(
+            "chassis manufacturer",
+            enclosure.text("Manufacturer"),
+            native.chassis.manufacturer,
+        );
+        diff.check(
+            "chassis type",
+            numbers(&enclosure, "ChassisTypes")
+                .first()
+                .copied()
+                .and_then(chassis_type)
+                .map(str::to_string),
+            native.chassis.kind,
+        );
+        diff.check(
+            "chassis version",
+            enclosure.text("Version"),
+            native.chassis.version,
+        );
+        diff.check_private(
+            "chassis serial",
+            enclosure.text("SerialNumber"),
+            native.chassis.serial,
+        );
+
+        let computer = first(
+            "Win32_ComputerSystem",
+            &["Manufacturer", "Model", "SystemFamily", "SystemSKUNumber"],
+        );
+        let product = first(
+            "Win32_ComputerSystemProduct",
+            &["Version", "UUID", "IdentifyingNumber"],
+        );
+        diff.check(
+            "system manufacturer",
+            computer.text("Manufacturer"),
+            native.system.manufacturer,
+        );
+        diff.check(
+            "system product",
+            computer.text("Model"),
+            native.system.product,
+        );
+        diff.check(
+            "system family",
+            computer.text("SystemFamily"),
+            native.system.family,
+        );
+        diff.check(
+            "system SKU",
+            computer.text("SystemSKUNumber"),
+            native.system.sku,
+        );
+        diff.check(
+            "system version",
+            product.text("Version"),
+            native.system.version,
+        );
+        diff.check_private(
+            "system UUID",
+            product
+                .text("UUID")
+                .filter(|u| u.chars().any(|c| c != 'F' && c != '-')),
+            native.system.uuid,
+        );
+        diff.check_private(
+            "system serial",
+            product.text("IdentifyingNumber"),
+            native.system.serial,
+        );
+
+        diff.finish();
+    }
+
+    #[test]
+    fn os_matches_wmi() {
+        let native = os(&mut Ctx::new(ScanMode::Unsafe, DetailLevel::Summary));
+        let computer = first("Win32_ComputerSystem", &["Manufacturer", "Model"]);
+        let mut diff = Differences::default();
+        diff.check(
+            "hypervisor",
+            computer.text("Model").and_then(|model| {
+                let manufacturer = computer.text("Manufacturer").unwrap_or_default();
+                detect_hypervisor(&manufacturer, &model).map(str::to_string)
+            }),
+            native.virtualization,
+        );
+        diff.finish();
+    }
+
+    #[test]
+    fn cpu_matches_wmi() {
+        let native = cpu(&mut Ctx::new(ScanMode::Unsafe, DetailLevel::Summary));
+        let rows = wmi(
+            "ROOT\\CIMV2",
+            "Win32_Processor",
+            &[
+                "Manufacturer",
+                "Name",
+                "SocketDesignation",
+                "NumberOfCores",
+                "NumberOfLogicalProcessors",
+                "MaxClockSpeed",
+                "L2CacheSize",
+                "L3CacheSize",
+                "VirtualizationFirmwareEnabled",
+                "ProcessorId",
+            ],
+        );
+        let mut diff = Differences::default();
+        diff.check("package count", rows.len(), native.len());
+
+        let number = |row: &Row, key: &str| row.number(key).map(|v| v as u32);
+        for (i, (row, cpu)) in rows.iter().zip(&native).enumerate() {
+            let what = |field: &str| format!("package {i} {field}");
+            diff.check(
+                &what("manufacturer"),
+                row.text("Manufacturer"),
+                cpu.manufacturer.clone(),
+            );
+            diff.check(&what("model"), row.text("Name"), cpu.model.clone());
+            diff.check(
+                &what("socket"),
+                row.text("SocketDesignation"),
+                cpu.socket.clone(),
+            );
+            diff.check(
+                &what("cores"),
+                number(row, "NumberOfCores"),
+                cpu.physical_cores,
+            );
+            diff.check(
+                &what("threads"),
+                number(row, "NumberOfLogicalProcessors"),
+                cpu.threads,
+            );
+            diff.check(
+                &what("clock"),
+                number(row, "MaxClockSpeed"),
+                cpu.max_frequency,
+            );
+            diff.check(&what("L2"), number(row, "L2CacheSize"), cpu.l2_kb);
+            diff.check(&what("L3"), number(row, "L3CacheSize"), cpu.l3_kb);
+            let firmware = match row.get("VirtualizationFirmwareEnabled") {
+                Some(Variant::Bool(v)) => Some(*v),
+                _ => None,
+            };
+            diff.check(&what("virtualization"), firmware, cpu.virtualization);
+            diff.check_private(&what("ID"), row.text("ProcessorId"), cpu.serial.clone());
+        }
+        diff.finish();
+    }
+
+    #[test]
+    fn memory_matches_wmi() {
+        let native = memory(&mut Ctx::new(ScanMode::Unsafe, DetailLevel::Full));
+        let mut diff = Differences::default();
+
+        let slots: u64 = wmi(
+            "ROOT\\CIMV2",
+            "Win32_PhysicalMemoryArray",
+            &["MemoryDevices"],
+        )
+        .iter()
+        .filter_map(|row| row.number("MemoryDevices"))
+        .sum();
+        diff.check(
+            "slots",
+            (slots > 0).then_some(slots as u32),
+            native.slots_total,
+        );
+
+        let rows = wmi(
+            "ROOT\\CIMV2",
+            "Win32_PhysicalMemory",
+            &[
+                "DeviceLocator",
+                "BankLabel",
+                "Manufacturer",
+                "PartNumber",
+                "Capacity",
+                "Speed",
+                "ConfiguredClockSpeed",
+                "SMBIOSMemoryType",
+                "ConfiguredVoltage",
+                "SerialNumber",
+            ],
+        );
+        diff.check("module count", rows.len(), native.modules.len());
+        let number = |row: &Row, key: &str| row.number(key).filter(|&v| v > 0).map(|v| v as u32);
+        for (row, module) in rows.iter().zip(&native.modules) {
+            let slot = row.text("DeviceLocator").unwrap_or_default();
+            let what = |field: &str| format!("{slot} {field}");
+            diff.check(
+                &what("slot"),
+                row.text("DeviceLocator"),
+                module.slot.clone(),
+            );
+            diff.check(&what("bank"), row.text("BankLabel"), module.bank.clone());
+            diff.check(
+                &what("manufacturer"),
+                row.text("Manufacturer"),
+                module.manufacturer.clone(),
+            );
+            diff.check(
+                &what("part"),
+                row.text("PartNumber"),
+                module.part_number.clone(),
+            );
+            diff.check(
+                &what("capacity"),
+                row.number("Capacity").map(to_mb),
+                module.capacity_mb,
+            );
+            diff.check(&what("speed"), number(row, "Speed"), module.speed_mts);
+            diff.check(
+                &what("configured speed"),
+                number(row, "ConfiguredClockSpeed"),
+                module.configured_speed_mts,
+            );
+            diff.check(
+                &what("voltage"),
+                number(row, "ConfiguredVoltage"),
+                module.voltage_mv,
+            );
+            diff.check(
+                &what("type"),
+                row.number("SMBIOSMemoryType")
+                    .and_then(|code| smbios::memory_type(code as u8)),
+                module.memory_type.as_deref(),
+            );
+            diff.check_private(
+                &what("serial"),
+                row.text("SerialNumber"),
+                module.serial.clone(),
+            );
+        }
+        diff.finish();
+    }
+
+    #[test]
+    fn gpu_drivers_match_wmi() {
+        let native = gpus(&mut Ctx::new(ScanMode::Unsafe, DetailLevel::Summary));
+        let rows = wmi(
+            "ROOT\\CIMV2",
+            "Win32_VideoController",
+            &[
+                "PNPDeviceID",
+                "DriverVersion",
+                "DriverDate",
+                "CurrentHorizontalResolution",
+                "CurrentVerticalResolution",
+                "CurrentRefreshRate",
+            ],
+        );
+        let mut diff = Differences::default();
+        for gpu in &native {
+            let Some((vendor, device)) = gpu.vendor_id.zip(gpu.device_id) else {
+                continue;
+            };
+            let Some(row) = rows.iter().find(|row| {
+                row.text("PNPDeviceID").is_some_and(|id| {
+                    let id = id.to_ascii_uppercase();
+                    id.contains(&format!("VEN_{vendor:04X}"))
+                        && id.contains(&format!("DEV_{device:04X}"))
+                })
+            }) else {
+                continue;
+            };
+            let what = |field: &str| format!("{} {field}", gpu.model);
+            diff.check(
+                &what("driver version"),
+                row.text("DriverVersion"),
+                gpu.driver_version.clone(),
+            );
+            diff.check(
+                &what("driver date"),
+                wmi_date(row.text("DriverDate")),
+                gpu.driver_date.clone(),
+            );
+            let wmi_mode = row
+                .number("CurrentHorizontalResolution")
+                .zip(row.number("CurrentVerticalResolution"))
+                .filter(|&(w, h)| w > 0 && h > 0)
+                .map(|(w, h)| (w as u32, h as u32));
+            diff.check(
+                &what("resolution"),
+                wmi_mode,
+                gpu.current_resolution.as_ref().map(|r| (r.width, r.height)),
+            );
+        }
+        diff.finish();
+    }
+
+    #[test]
+    fn monitors_match_wmi() {
+        let ids = wmi(
+            "ROOT\\WMI",
+            "WmiMonitorID",
+            &[
+                "InstanceName",
+                "ManufacturerName",
+                "UserFriendlyName",
+                "YearOfManufacture",
+            ],
+        );
+        let sizes = wmi(
+            "ROOT\\WMI",
+            "WmiMonitorBasicDisplayParams",
+            &[
+                "InstanceName",
+                "MaxHorizontalImageSize",
+                "MaxVerticalImageSize",
+            ],
+        );
+        let mut diff = Differences::default();
+        for found in gdi::attached() {
+            let Some(key) = found.monitor_key else {
+                continue;
+            };
+            let mut display = DisplayNative::default();
+            if let Some(bytes) = registry::monitor_edid(&key) {
+                edid::apply(&bytes, &mut display);
+            }
+            let row_for = |rows: &[Row]| {
+                rows.iter()
+                    .find(|r| {
+                        r.text("InstanceName")
+                            .is_some_and(|i| normalise_instance(&i) == key)
+                    })
+                    .cloned()
+            };
+            if let Some(row) = row_for(&ids) {
+                diff.check(
+                    &format!("{key} manufacturer"),
+                    wide_string(&row, "ManufacturerName").map(|code| {
+                        super::super::util::pnp_vendor(&code)
+                            .map(str::to_string)
+                            .unwrap_or(code)
+                    }),
+                    display.manufacturer.clone(),
+                );
+                diff.check(
+                    &format!("{key} model"),
+                    wide_string(&row, "UserFriendlyName"),
+                    display.model.clone(),
+                );
+                diff.check(
+                    &format!("{key} year"),
+                    row.number("YearOfManufacture").map(|v| v as u32),
+                    display.manufacture_year,
+                );
+            }
+            if let Some(row) = row_for(&sizes) {
+                let cm = |key: &str| row.number(key).filter(|&v| v > 0).map(|v| (v * 10) as u32);
+                diff.check(
+                    &format!("{key} size"),
+                    cm("MaxHorizontalImageSize").zip(cm("MaxVerticalImageSize")),
+                    display.physical_width_mm.zip(display.physical_height_mm),
+                );
+            }
+        }
+        diff.finish();
+    }
 }
