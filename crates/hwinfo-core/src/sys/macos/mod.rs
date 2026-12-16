@@ -1,14 +1,16 @@
 //! macOS backend.
 //!
-//! The CPU comes from `sysctlbyname`, displays from Core Graphics, and the
-//! machine's identity from `hw.model` - all direct calls, so the sections that
-//! run at every detail level spawn no processes at all.
+//! The CPU comes from `sysctlbyname`, GPUs from the I/O Registry, displays
+//! from Core Graphics, and the machine's identity from `hw.model` - all direct
+//! calls, so the sections that run below the full detail level spawn no
+//! processes at all.
 //!
 //! `system_profiler -json` remains for the itemised inventory that has no
-//! public API short of private frameworks: memory modules, physical disks and
-//! the GPU list. Each data type is requested separately - a full report takes
-//! seconds - and memoised on the scan context, because several sections read
-//! the same one.
+//! public API short of private frameworks: memory modules and physical disks.
+//! At full detail it also fills in whatever the registry left out of the GPU
+//! list. Each data type is requested separately - a full report takes seconds -
+//! and memoised on the scan context, because several sections read the same
+//! one.
 //!
 //! Apple silicon genuinely reports less than an Intel Mac did: there are no
 //! DIMM slots to enumerate and no discrete GPU device. Fields are `null` there
@@ -25,6 +27,7 @@ use crate::scan::gpu::blank_gpu;
 use crate::scan::{clean, clean_opt, to_mb, Ctx};
 
 mod display;
+mod iokit;
 use super::sysctl;
 
 // ---------------------------------------------------------------------------
@@ -156,6 +159,45 @@ pub fn cpu(ctx: &mut Ctx) -> Vec<CpuNative> {
 // ---------------------------------------------------------------------------
 
 pub fn gpus(ctx: &mut Ctx) -> Vec<Gpu> {
+    let mut gpus = iokit::gpus();
+    if !ctx.wants(DetailLevel::Full) {
+        return gpus;
+    }
+
+    let reported = profiler_gpus(ctx);
+    if gpus.is_empty() {
+        return reported;
+    }
+    for gpu in &mut gpus {
+        let Some(other) = reported.iter().find(|r| same_gpu(r, gpu)) else {
+            continue;
+        };
+        if gpu.model == "Unknown" {
+            gpu.model.clone_from(&other.model);
+        }
+        if gpu.device_id.is_none() {
+            gpu.device_id = other.device_id;
+            gpu.device_id_hex.clone_from(&other.device_id_hex);
+        }
+        gpu.revision = gpu.revision.or(other.revision);
+        if gpu.vram_mb.is_none() && other.vram_mb.is_some() {
+            gpu.vram_mb = other.vram_mb;
+            gpu.kind = other.kind;
+        }
+        gpu.shared_memory_mb = gpu.shared_memory_mb.or(other.shared_memory_mb);
+    }
+    gpus
+}
+
+fn same_gpu(a: &Gpu, b: &Gpu) -> bool {
+    match (a.vendor_id.zip(a.device_id), b.vendor_id.zip(b.device_id)) {
+        (Some(x), Some(y)) => x == y,
+        _ => a.model == b.model,
+    }
+}
+
+/// The GPU list as `system_profiler` reports it.
+fn profiler_gpus(ctx: &mut Ctx) -> Vec<Gpu> {
     profiler(ctx, "SPDisplaysDataType", "gpu")
         .iter()
         .map(|entry| {
@@ -167,9 +209,11 @@ pub fn gpus(ctx: &mut Ctx) -> Vec<Gpu> {
                 .map(str::to_string)
                 .or_else(|| {
                     // Otherwise it arrives as `sppci_vendor_Apple`.
-                    text(entry, "spdisplays_vendor")?
-                        .strip_prefix("sppci_vendor_")
-                        .map(str::to_string)
+                    let vendor = text(entry, "spdisplays_vendor")?;
+                    match vendor.strip_prefix("sppci_vendor_")? {
+                        "Apple" => Some("Apple Inc.".to_string()),
+                        other => Some(other.to_string()),
+                    }
                 })
                 .unwrap_or_else(|| "Apple Inc.".into());
 
@@ -692,6 +736,68 @@ mod tests {
     #[test]
     fn memory_size_key_variant_parses() {
         assert_eq!(parse_size_mb("7 GB"), Some(7168));
+    }
+
+    /// Every GPU `system_profiler` lists must come out of the registry walk
+    /// with the same identity and memory.
+    #[test]
+    fn registry_gpus_match_system_profiler() {
+        let mut ctx = Ctx::new(ScanMode::Safe, DetailLevel::Full);
+        let reported = profiler_gpus(&mut ctx);
+        let found = iokit::gpus();
+        let mut differences = Vec::new();
+        for expected in &reported {
+            let Some(gpu) = found.iter().find(|g| same_gpu(g, expected)) else {
+                differences.push(format!("{} is missing", expected.model));
+                continue;
+            };
+            let fields = [
+                (
+                    "model",
+                    format!("{:?}", expected.model),
+                    format!("{:?}", gpu.model),
+                ),
+                (
+                    "manufacturer",
+                    format!("{:?}", expected.manufacturer),
+                    format!("{:?}", gpu.manufacturer),
+                ),
+                (
+                    "device",
+                    format!("{:?}", expected.device_id),
+                    format!("{:?}", gpu.device_id),
+                ),
+                (
+                    "revision",
+                    format!("{:?}", expected.revision),
+                    format!("{:?}", gpu.revision),
+                ),
+                (
+                    "kind",
+                    format!("{:?}", expected.kind),
+                    format!("{:?}", gpu.kind),
+                ),
+                (
+                    "VRAM",
+                    format!("{:?}", expected.vram_mb),
+                    format!("{:?}", gpu.vram_mb),
+                ),
+                (
+                    "shared memory",
+                    format!("{:?}", expected.shared_memory_mb),
+                    format!("{:?}", gpu.shared_memory_mb),
+                ),
+            ];
+            for (field, profiler, registry) in fields {
+                if profiler != registry {
+                    differences.push(format!(
+                        "{} {field}: system_profiler says {profiler}, the registry {registry}",
+                        expected.model
+                    ));
+                }
+            }
+        }
+        assert!(differences.is_empty(), "\n{}", differences.join("\n"));
     }
 
     #[test]
