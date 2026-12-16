@@ -14,6 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   near its end, so the lookup took 2 to 3 ms on those machines; it now takes
   0.04 to 0.4 ms, and AMD and NVIDIA lookups about 0.1 ms.
 
+### Fixed
+
+- `cpu.maxFrequency` on Linux with amd-pstate is the rated boost clock again
+  when a power-saving profile has switched boost off. `cpuinfo_max_freq`
+  drops to the base clock then (3.70 GHz instead of 4.95 GHz on a Ryzen 9
+  5900X), so `amd_pstate_max_freq` is read instead where it exists.
+
 ## [1.1.0]
 
 The detection engine as a crate of its own, a way to group mounts that share

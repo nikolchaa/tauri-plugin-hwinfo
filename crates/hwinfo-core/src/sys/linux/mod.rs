@@ -135,8 +135,18 @@ fn flush_package(block: &mut HashMap<String, String>, packages: &mut Vec<Package
     }
 }
 
-/// Highest `cpuinfo_max_freq` across all policies, in MHz.
+/// Highest rated frequency across all CPUs, in MHz.
+///
+/// `cpuinfo_max_freq` drops to the base clock whenever boost is switched off,
+/// which power-saving profiles do. amd-pstate also publishes the ceiling with
+/// boost, so where it exists that is read instead. Preferred cores can rate
+/// higher than the rest, hence the maximum.
 fn max_frequency() -> Option<u32> {
+    let file = if Path::new(&format!("{CPU_ROOT}/cpu0/cpufreq/amd_pstate_max_freq")).exists() {
+        "amd_pstate_max_freq"
+    } else {
+        "cpuinfo_max_freq"
+    };
     let entries = std::fs::read_dir(CPU_ROOT).ok()?;
     entries
         .flatten()
@@ -146,12 +156,7 @@ fn max_frequency() -> Option<u32> {
             name.strip_prefix("cpu")
                 .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
         })
-        .filter_map(|entry| {
-            read_khz(&format!(
-                "{}/cpufreq/cpuinfo_max_freq",
-                entry.path().display()
-            ))
-        })
+        .filter_map(|entry| read_khz(&format!("{}/cpufreq/{file}", entry.path().display())))
         .max()
 }
 
