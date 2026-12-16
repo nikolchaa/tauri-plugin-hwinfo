@@ -163,10 +163,9 @@ fn scalar_to_string(v: &Variant) -> Option<String> {
 pub fn cpu(_ctx: &mut Ctx) -> Vec<CpuNative> {
     let packages = topology::packages();
     // Status bit 6 says whether the socket holds a processor at all.
-    let sockets: Vec<Option<String>> = smbios::structures(4)
-        .iter()
+    let sockets: Vec<Structure> = smbios::structures(4)
+        .into_iter()
         .filter(|s| s.byte(0x18).is_none_or(|status| status & 0x40 != 0))
-        .map(|s| s.string(0x04))
         .collect();
     // `Win32_Processor` calls the rated clock `MaxClockSpeed`, but it is the
     // base clock on both Intel and AMD. `build` raises `max_frequency` past it
@@ -178,15 +177,16 @@ pub fn cpu(_ctx: &mut Ctx) -> Vec<CpuNative> {
     // Reads false on a host running Hyper-V or VBS, where the root partition
     // holds the extensions; `build` also asks CPUID.
     let virtualization = unsafe { IsProcessorFeaturePresent(PF_VIRT_FIRMWARE_ENABLED) }.as_bool();
-    let serial = processor_id();
+    let cpuid_serial = processor_id();
 
     (0..packages.len().max(1))
         .map(|i| {
             let package = packages.get(i);
+            let socket = sockets.get(i);
             CpuNative {
                 manufacturer: manufacturer.clone(),
                 model: model.clone(),
-                socket: sockets.get(i).cloned().flatten(),
+                socket: socket.and_then(|s| s.string(0x04)),
                 physical_cores: package.map(|p| p.cores).filter(|&n| n > 0),
                 threads: package.map(|p| p.threads).filter(|&n| n > 0),
                 base_frequency: clocks.map(|(max, _)| max),
@@ -200,13 +200,23 @@ pub fn cpu(_ctx: &mut Ctx) -> Vec<CpuNative> {
                 virtualization: Some(virtualization),
                 microcode: microcode.clone(),
                 temperature_c: None,
-                serial: serial.clone(),
+                serial: socket
+                    .and_then(firmware_processor_id)
+                    .or_else(|| cpuid_serial.clone()),
             }
         })
         .collect()
 }
 
-/// What `Win32_Processor` calls `ProcessorId`: CPUID leaf 1's EDX, then EAX.
+/// What `Win32_Processor` calls `ProcessorId`: the CPUID signature and feature
+/// flags the firmware recorded at 0x08, printed EDX first.
+fn firmware_processor_id(socket: &Structure) -> Option<String> {
+    let eax = socket.dword(0x08)?;
+    let edx = socket.dword(0x0C)?;
+    (eax != 0 || edx != 0).then(|| format!("{edx:08X}{eax:08X}"))
+}
+
+/// The same ID from the running processor, for firmware that left it blank.
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 fn processor_id() -> Option<String> {
     #[cfg(target_arch = "x86")]
