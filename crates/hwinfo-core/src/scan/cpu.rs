@@ -26,13 +26,19 @@ pub fn collect(ctx: &mut Ctx) -> Vec<Cpu> {
     };
 
     let natives = sys::cpu(ctx);
-    // On Linux the backend's own /proc/cpuinfo pass already has everything
-    // below `full`, and that file costs ~0.3 ms per read on x86.
-    let covered = cfg!(target_os = "linux")
-        && !natives.is_empty()
-        && natives
-            .iter()
-            .all(|n| n.model.is_some() && n.threads.is_some() && n.physical_cores.is_some());
+    // Below `full` the backends already have everything; `sysinfo` would add
+    // only the per-core list, at the cost of a second pass.
+    let covered = cfg!(any(
+        target_os = "linux",
+        target_os = "windows",
+        target_os = "macos"
+    )) && !natives.is_empty()
+        && natives.iter().all(|n| {
+            n.model.is_some()
+                && n.threads.is_some()
+                && n.physical_cores.is_some()
+                && n.current_frequency.is_some()
+        });
 
     let mut sys_info = if with_load || !covered {
         match System::new_with_specifics(RefreshKind::nothing().with_cpu(refresh)) {
