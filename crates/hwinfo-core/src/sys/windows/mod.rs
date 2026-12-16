@@ -25,6 +25,7 @@ mod devices;
 mod dxgi;
 mod gdi;
 mod hip;
+mod kmt;
 mod outputs;
 mod registry;
 mod topology;
@@ -238,7 +239,12 @@ fn processor_id() -> Option<String> {
 // ---------------------------------------------------------------------------
 
 pub fn gpus(ctx: &mut Ctx) -> Vec<Gpu> {
-    let mut gpus = dxgi::adapters(ctx);
+    // DXGI is needed for the feature level, probed at full detail only.
+    let mut gpus = if ctx.wants(DetailLevel::Full) {
+        dxgi::adapters(ctx)
+    } else {
+        kmt::adapters(ctx).unwrap_or_else(|| dxgi::adapters(ctx))
+    };
     if gpus.is_empty() {
         return gpus;
     }
@@ -1285,6 +1291,40 @@ mod tests {
                 wmi_mode,
                 gpu.current_resolution.as_ref().map(|r| (r.width, r.height)),
             );
+        }
+        diff.finish();
+    }
+
+    #[test]
+    fn kernel_adapters_match_dxgi() {
+        let mut ctx = Ctx::new(ScanMode::Unsafe, DetailLevel::Summary);
+        let kernel = kmt::adapters(&mut ctx).expect("D3DKMT");
+        let dxgi = dxgi::adapters(&mut ctx);
+        let mut diff = Differences::default();
+        diff.check("adapter count", dxgi.len(), kernel.len());
+        for expected in &dxgi {
+            let Some(gpu) = kernel.iter().find(|g| {
+                g.vendor_id == expected.vendor_id
+                    && g.device_id == expected.device_id
+                    && g.model == expected.model
+            }) else {
+                diff.0.push(format!("{} is missing", expected.model));
+                continue;
+            };
+            let what = |field: &str| format!("{} {field}", expected.model);
+            diff.check(
+                &what("subsystem"),
+                &expected.subsystem_id,
+                &gpu.subsystem_id,
+            );
+            diff.check(&what("revision"), expected.revision, gpu.revision);
+            diff.check(&what("VRAM"), expected.vram_mb, gpu.vram_mb);
+            diff.check(
+                &what("shared"),
+                expected.shared_memory_mb,
+                gpu.shared_memory_mb,
+            );
+            diff.check(&what("kind"), expected.kind, gpu.kind);
         }
         diff.finish();
     }

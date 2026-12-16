@@ -51,6 +51,7 @@ dispatch2 = { version = "0.3", default-features = false, features = ["std"] }
 [target.'cfg(windows)'.dependencies]
 wmi = "0.18"
 windows = { version = "0.62", features = [
+  "Wdk_Graphics_Direct3D",
   "Wdk_System_SystemServices",
   "Win32_Devices_DeviceAndDriverInstallation",
   "Win32_Devices_Display",

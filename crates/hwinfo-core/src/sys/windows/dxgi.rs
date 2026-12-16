@@ -78,18 +78,7 @@ pub fn adapters(ctx: &mut Ctx) -> Vec<Gpu> {
             (desc.DedicatedVideoMemory > 0).then(|| to_mb(desc.DedicatedVideoMemory as u64));
         gpu.shared_memory_mb =
             (desc.SharedSystemMemory > 0).then(|| to_mb(desc.SharedSystemMemory as u64));
-        // A first guess only; Vulkan overrides it with the driver's own answer
-        // when a Vulkan device matches. Integrated GPUs either carve out no
-        // dedicated memory at all or reserve a token amount - Intel's iGPUs
-        // report 128 MiB - while any real discrete card has far more.
-        const DISCRETE_VRAM_FLOOR: usize = 512 * 1024 * 1024;
-        gpu.kind = if is_software {
-            GpuKind::Cpu
-        } else if desc.DedicatedVideoMemory < DISCRETE_VRAM_FLOOR {
-            GpuKind::Integrated
-        } else {
-            GpuKind::Discrete
-        };
+        gpu.kind = guess_kind(is_software, desc.DedicatedVideoMemory as u64);
         // Probing the feature level means creating a real D3D11 device, which
         // on a hybrid laptop wakes a sleeping discrete GPU and can take
         // seconds. It is the most expensive thing in the whole scan.
@@ -101,6 +90,19 @@ pub fn adapters(ctx: &mut Ctx) -> Vec<Gpu> {
     }
 
     gpus
+}
+
+/// A first guess; Vulkan overrides it with the driver's own answer. Intel's
+/// integrated GPUs reserve a token 128 MiB; any discrete card has far more.
+pub fn guess_kind(is_software: bool, dedicated: u64) -> GpuKind {
+    const DISCRETE_VRAM_FLOOR: u64 = 512 * 1024 * 1024;
+    if is_software {
+        GpuKind::Cpu
+    } else if dedicated < DISCRETE_VRAM_FLOOR {
+        GpuKind::Integrated
+    } else {
+        GpuKind::Discrete
+    }
 }
 
 /// Highest Direct3D feature level the adapter supports.
