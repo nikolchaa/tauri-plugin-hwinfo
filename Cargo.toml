@@ -1,6 +1,6 @@
 [package]
 name = "tauri-plugin-hwinfo"
-version = "1.1.1"
+version = "1.2.0"
 edition = "2021"
 authors = ["Nikola Ranđelović <contact@nikolchaa.com>"]
 description = "A cross-platform Tauri plugin for deep hardware and system inspection: CPU, GPU, memory, storage, network, displays, batteries, motherboard and OS."
@@ -21,7 +21,7 @@ default-members = [".", "crates/hwinfo-core"]
 
 [dependencies]
 # Lockstep with the engine, which owns the data contract.
-hwinfo-core = { version = "=1.1.1", path = "crates/hwinfo-core", default-features = false }
+hwinfo-core = { version = "=1.2.0", path = "crates/hwinfo-core", default-features = false }
 tauri = { version = "2.5.0" }
 serde = { version = "1.0", features = ["derive"] }
 thiserror = "2"
