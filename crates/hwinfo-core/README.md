@@ -58,6 +58,7 @@ cargo run --example dump -- full unsafe
 | `vulkan`  | on      | GPU enumeration through the Vulkan loader, loaded at runtime: driver versions, device classes, heap sizes. |
 | `battery` | on      | Battery and power-supply reporting. |
 | `opencl`  | on      | Whether an OpenCL platform is registered, via the ICD loader at runtime. |
+| `opengl`  | on      | The OpenGL version each adapter offers, via EGL, CGL or WGL at runtime. |
 
 Every field, what populates it on each platform, and when it is `null` is in
 the [contract reference](https://github.com/nikolchaa/tauri-plugin-hwinfo/blob/main/docs/CONTRACT.md).

@@ -342,6 +342,7 @@ cargo run --example dump -- full unsafe
 | `vulkan`  | on      | Enumerates GPUs through the Vulkan loader, adding driver versions, device classes and true heap sizes on all platforms. Loaded at runtime - no SDK needed to build, and absent Vulkan just produces a warning. |
 | `battery` | on      | Battery and power-supply reporting.                                                                                                                                                                            |
 | `opencl`  | on      | Asks the OpenCL ICD loader whether any platform is actually registered. Loaded at runtime; nothing links against OpenCL at build time.                                                                          |
+| `opengl`  | on      | Asks the OpenGL driver for its version at the `capabilities` tier: EGL on Linux, CGL on macOS, WGL on Windows. Loaded at runtime; nothing links against OpenGL at build time.                                   |
 
 ## 🖥️ Platform notes
 

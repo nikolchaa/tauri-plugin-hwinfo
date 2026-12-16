@@ -5,6 +5,58 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- `gpu[].api.openglVersion`, until now always `null`, at the `capabilities`
+  tier: per GPU through EGL on Linux, per renderer through CGL on macOS, and
+  through WGL on Windows, where only the adapter running the desktop can be
+  asked. A new `opengl` feature, on by default.
+- Windows: the HIP runtime's own `hipVersion` and each adapter's
+  `gfxArchitecture`, `gpu[].pciBus`, `display[].isInternal` from the output
+  technology of the display path, and `storage.disks[].partitionTable`.
+- Linux: `cpu.baseFrequency` from ACPI CPPC where `intel_pstate` is not in
+  use, `gpu[].currentResolution`, the kernel release as `driverVersion` for
+  in-kernel GPU drivers below `capabilities`, `display[].bitsPerPixel`,
+  `storage.disks[].partitionTable`, and `os.build` from os-release.
+- macOS: `cpu.maxFrequency` and `virtualization` on Apple silicon, the GPU
+  kext's version as `driverVersion`, `currentResolution` on single-GPU Macs,
+  each display's name, manufacture year and colour depth,
+  `board.bios.releaseDate` and `smbiosVersion` on Intel Macs, `os.codename`,
+  and the hypervisor a virtual Mac runs on.
+
+### Changed
+
+- Windows scans below `full` no longer touch WMI. Board, BIOS, chassis, CPU
+  and memory come from the SMBIOS table, the registry and the processor
+  topology; GPUs from the kernel graphics interface; drivers from the
+  configuration manager; monitors from the EDID copy Windows keeps. Opening a
+  WMI connection cost more than all of these together: a default scan on a
+  GitHub Windows runner went from about 47 ms to about 8 ms. Each replaced
+  query has a test that runs it against WMI and compares every field.
+- macOS GPUs come from the I/O Registry instead of `system_profiler`, which
+  took 230 to 330 ms to start; `system_profiler` still fills any gaps at
+  `full`. Volumes come from the mount table instead of asking for each one's
+  purgeable space: 18 to 66 ms down to about 6.
+- `storage.volumes[].availableMb` on macOS is the space free now, as `df`
+  reports it, no longer counting purgeable data the way Finder does.
+- `cpu[].cores` is empty below `full` on Windows and macOS too, as the
+  contract says; skipping that pass saves a power query per core.
+- Volumes no longer ask `sysinfo` for each disk's media kind and I/O
+  counters, which nothing used.
+- Apple silicon's GPU manufacturer is `"Apple Inc."`, like everything else
+  Apple, and macOS `gpu[].pciBus` is a PCI address or `null` instead of a
+  `system_profiler` label.
+
+### Fixed
+
+- `board.system.uuid`, `board.system.serial` and `os.machineId` on macOS were
+  always `null`, even in unsafe mode: the `system_profiler` report they came
+  from leaves out personal information. They now come from the I/O Registry.
+- Windows memory slots are summed across all memory arrays instead of taking
+  the largest one, which undercounted two-socket boards.
+
 ## [1.1.1]
 
 Faster GPU names on Intel, NVIDIA and virtual machines, and the rated boost

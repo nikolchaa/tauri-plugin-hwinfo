@@ -33,7 +33,7 @@ serde_json = "1.0"
 tauri-plugin = { version = "2.2.0", features = ["build"] }
 
 [features]
-default = ["vulkan", "battery", "opencl"]
+default = ["vulkan", "battery", "opencl", "opengl"]
 # Enumerate GPUs through the Vulkan loader (dynamically loaded at runtime, no SDK
 # needed at build time). Adds driver versions, device classes and heap sizes.
 vulkan = ["hwinfo-core/vulkan"]
@@ -42,3 +42,6 @@ battery = ["hwinfo-core/battery"]
 # Ask the OpenCL ICD loader whether any platform is actually registered. Loaded
 # at runtime; nothing links against OpenCL at build time.
 opencl = ["hwinfo-core/opencl"]
+# Ask the OpenGL driver for its version: EGL on Linux, CGL on macOS, WGL on
+# Windows. Loaded at runtime.
+opengl = ["hwinfo-core/opengl"]
