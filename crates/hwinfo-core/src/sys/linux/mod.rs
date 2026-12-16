@@ -84,7 +84,14 @@ pub fn cpu(ctx: &mut Ctx) -> Vec<CpuNative> {
                     .get("siblings")
                     .and_then(|v| v.parse().ok())
                     .or_else(|| firmware.and_then(|p| p.thread_count)),
-                base_frequency: read_khz(&format!("{CPU_ROOT}/cpu0/cpufreq/base_frequency")),
+                // intel_pstate publishes the base clock; elsewhere ACPI CPPC
+                // calls it the nominal frequency, already in MHz.
+                base_frequency: read_khz(&format!("{CPU_ROOT}/cpu0/cpufreq/base_frequency"))
+                    .or_else(|| {
+                        read_u64(format!("{CPU_ROOT}/cpu0/acpi_cppc/nominal_freq"))
+                            .map(|mhz| mhz as u32)
+                            .filter(|&mhz| mhz > 0)
+                    }),
                 // cpufreq knows the governor's ceiling; firmware knows the
                 // rated turbo, which is usually the higher and truer figure.
                 max_frequency: max_frequency()
@@ -320,10 +327,48 @@ fn drm_gpus(ctx: &mut Ctx) -> Vec<Gpu> {
                 driver.as_deref(),
                 &device,
             );
+            gpu.current_resolution = current_resolution(&entry.file_name().to_string_lossy());
 
             Some(gpu)
         })
         .collect()
+}
+
+pub fn in_tree_driver_version(pci_bus: &str) -> Option<String> {
+    let driver = std::fs::read_link(format!("/sys/bus/pci/devices/{pci_bus}/driver")).ok()?;
+    let name = driver.file_name()?.to_string_lossy().into_owned();
+    // Out-of-tree modules publish a version; those were read already.
+    if Path::new(&format!("/sys/module/{name}/version")).exists() {
+        return None;
+    }
+    read_trimmed("/proc/sys/kernel/osrelease").and_then(clean)
+}
+
+/// The mode of the first lit output on `card`. Outputs that are off are
+/// skipped without opening the device, so a sleeping GPU stays asleep.
+fn current_resolution(card: &str) -> Option<Resolution> {
+    let prefix = format!("{card}-");
+    let mut outputs: Vec<_> = std::fs::read_dir("/sys/class/drm")
+        .ok()?
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with(&prefix))
+        .map(|e| e.path())
+        .collect();
+    outputs.sort();
+    outputs.iter().find_map(|path| {
+        if read_trimmed(path.join("enabled")).as_deref() != Some("enabled") {
+            return None;
+        }
+        let id = read_trimmed(path.join("connector_id"))?
+            .parse::<u32>()
+            .ok()?;
+        let mode = drm::current_mode(&Path::new("/dev/dri").join(card), id)?;
+        Some(Resolution {
+            width: mode.width,
+            height: mode.height,
+            refresh_rate_hz: mode.refresh_rate_hz,
+        })
+    })
 }
 
 /// Look up a device name in the system's PCI ID database.
@@ -1042,7 +1087,7 @@ pub fn disks(ctx: &mut Ctx) -> Vec<Disk> {
                     .or_else(|| read_trimmed(device.join("rev")))
                     .and_then(clean),
                 is_removable: read_trimmed(path.join("removable")).map(|v| v == "1"),
-                partition_table: None,
+                partition_table: partition_table(&path),
                 partition_count: partition_count(&path, &name),
                 serial: read_trimmed(device.join("serial")).and_then(clean),
                 device: format!("/dev/{name}"),
@@ -1063,6 +1108,20 @@ fn bus_from_path(path: &str) -> Option<&'static str> {
         _ if path.contains("/virtio") => "VirtIO",
         _ if path.contains("/scsi") => "SCSI",
         _ => return None,
+    })
+}
+
+/// The partition table type udev's blkid probe recorded for the disk.
+fn partition_table(path: &Path) -> Option<String> {
+    let dev = read_trimmed(path.join("dev"))?;
+    let record = std::fs::read_to_string(format!("/run/udev/data/b{dev}")).ok()?;
+    let kind = record
+        .lines()
+        .find_map(|line| line.strip_prefix("E:ID_PART_TABLE_TYPE="))?;
+    Some(match kind {
+        "gpt" => "GPT".to_string(),
+        "dos" => "MBR".to_string(),
+        other => other.to_ascii_uppercase(),
     })
 }
 
@@ -1188,6 +1247,7 @@ pub fn displays(ctx: &mut Ctx) -> Vec<DisplayNative> {
                         display.width = Some(mode.width);
                         display.height = Some(mode.height);
                         display.refresh_rate_hz = mode.refresh_rate_hz;
+                        display.bits_per_pixel = mode.bits_per_pixel;
                     }
                     None => unread_modes += 1,
                 }
@@ -1371,7 +1431,10 @@ pub fn os(_ctx: &mut Ctx) -> OsNative {
         // Verbatim: `os_info` rewrites it as semver ("24.04" → "24.4.0") and
         // spawns `lsb_release` and `getconf` on the way.
         version: release.get("VERSION_ID").cloned(),
-        build: None,
+        build: release
+            .get("BUILD_ID")
+            .or_else(|| release.get("IMAGE_VERSION"))
+            .cloned(),
         edition: release.get("VARIANT").cloned(),
         codename: release
             .get("VERSION_CODENAME")

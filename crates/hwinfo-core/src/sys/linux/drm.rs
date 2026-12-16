@@ -23,6 +23,8 @@ pub struct CurrentMode {
     pub height: u32,
     /// From the pixel clock, so 59.94 rather than the rounded 60.
     pub refresh_rate_hz: Option<f64>,
+    /// Of the framebuffer being scanned out.
+    pub bits_per_pixel: Option<u32>,
 }
 
 /// `struct drm_mode_modeinfo` from `include/uapi/drm/drm_mode.h`.
@@ -94,7 +96,52 @@ struct GetCrtc {
     mode: ModeInfo,
 }
 
+/// `struct drm_mode_fb_cmd`. Without master or `CAP_SYS_ADMIN` the kernel
+/// zeroes only the handle; the format fields still come back.
+#[repr(C)]
+#[derive(Default)]
+struct GetFb {
+    fb_id: u32,
+    width: u32,
+    height: u32,
+    pitch: u32,
+    bpp: u32,
+    depth: u32,
+    handle: u32,
+}
+
+/// `struct drm_mode_fb_cmd2`, which also covers framebuffers with modifiers
+/// that the older call refuses.
+#[repr(C)]
+#[derive(Default)]
+struct GetFb2 {
+    fb_id: u32,
+    width: u32,
+    height: u32,
+    pixel_format: u32,
+    flags: u32,
+    handles: [u32; 4],
+    pitches: [u32; 4],
+    offsets: [u32; 4],
+    modifier: [u64; 4],
+}
+
+/// Bits per pixel of the common scanout formats, by fourcc.
+fn format_bits(fourcc: u32) -> Option<u32> {
+    Some(match &fourcc.to_le_bytes() {
+        b"XR24" | b"AR24" | b"XB24" | b"AB24" | b"RX24" | b"BX24" | b"RA24" | b"BA24" | b"XR30"
+        | b"AR30" | b"XB30" | b"AB30" | b"RX30" | b"BX30" | b"RA30" | b"BA30" => 32,
+        b"RG24" | b"BG24" => 24,
+        b"RG16" | b"BG16" | b"XR15" | b"AR15" => 16,
+        b"XR48" | b"XB48" | b"AR48" | b"AB48" | b"XR4H" | b"AR4H" | b"XB4H" | b"AB4H" => 64,
+        b"C8  " => 8,
+        _ => return None,
+    })
+}
+
 const _: () = {
+    assert!(std::mem::size_of::<GetFb>() == 28);
+    assert!(std::mem::size_of::<GetFb2>() == 104);
     assert!(std::mem::size_of::<ModeInfo>() == 68);
     assert!(std::mem::size_of::<GetConnector>() == 80);
     assert!(std::mem::size_of::<GetEncoder>() == 20);
@@ -120,7 +167,10 @@ mod ioctl {
     use std::os::unix::fs::OpenOptionsExt;
     use std::path::Path;
 
-    use super::{from_mode, CurrentMode, GetConnector, GetCrtc, GetEncoder, ModeInfo};
+    use super::{
+        format_bits, from_mode, CurrentMode, GetConnector, GetCrtc, GetEncoder, GetFb, GetFb2,
+        ModeInfo,
+    };
 
     const fn drm_iowr<T>(nr: u64) -> u64 {
         const IOC_READ_WRITE: u64 = 3;
@@ -170,7 +220,29 @@ mod ioctl {
             return None;
         }
 
-        from_mode(&crtc.mode)
+        let mut mode = from_mode(&crtc.mode)?;
+        if crtc.fb_id != 0 {
+            mode.bits_per_pixel = framebuffer_bits(&file, crtc.fb_id);
+        }
+        Some(mode)
+    }
+
+    fn framebuffer_bits(file: &File, fb_id: u32) -> Option<u32> {
+        let mut fb2 = GetFb2 {
+            fb_id,
+            ..Default::default()
+        };
+        if call(file, drm_iowr::<GetFb2>(0xCE), &mut fb2).is_some() {
+            if let Some(bits) = format_bits(fb2.pixel_format) {
+                return Some(bits);
+            }
+        }
+        let mut fb = GetFb {
+            fb_id,
+            ..Default::default()
+        };
+        call(file, drm_iowr::<GetFb>(0xAD), &mut fb)?;
+        (fb.bpp > 0).then_some(fb.bpp)
     }
 
     fn call<T>(file: &File, request: u64, arg: &mut T) -> Option<()> {
@@ -217,6 +289,7 @@ fn from_mode(mode: &ModeInfo) -> Option<CurrentMode> {
         width: u32::from(mode.hdisplay),
         height: u32::from(mode.vdisplay),
         refresh_rate_hz: exact_refresh(mode),
+        bits_per_pixel: None,
     })
 }
 
@@ -273,6 +346,13 @@ mod tests {
         let mut m = mode(25_175, (640, 800), (480, 525));
         m.flags = DRM_MODE_FLAG_DBLSCAN;
         assert_eq!(exact_refresh(&m), Some(29.97));
+    }
+
+    #[test]
+    fn scanout_formats_have_their_depth() {
+        assert_eq!(format_bits(u32::from_le_bytes(*b"XR30")), Some(32));
+        assert_eq!(format_bits(u32::from_le_bytes(*b"RG16")), Some(16));
+        assert_eq!(format_bits(u32::from_le_bytes(*b"NV12")), None);
     }
 
     #[test]

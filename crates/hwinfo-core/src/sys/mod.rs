@@ -170,6 +170,12 @@ pub fn batteries(ctx: &mut Ctx) -> Vec<Battery> {
     imp::batteries(ctx)
 }
 
+/// The kernel release, for an adapter whose bound driver ships in the kernel.
+#[cfg(target_os = "linux")]
+pub fn in_tree_driver_version(pci_bus: &str) -> Option<String> {
+    imp::in_tree_driver_version(pci_bus)
+}
+
 pub fn board(ctx: &mut Ctx) -> Board {
     imp::board(ctx)
 }
