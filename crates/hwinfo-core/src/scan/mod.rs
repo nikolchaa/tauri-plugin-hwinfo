@@ -16,6 +16,7 @@ pub(crate) mod display;
 pub(crate) mod gpu;
 pub(crate) mod memory;
 pub(crate) mod network;
+pub(crate) mod opengl;
 pub(crate) mod os;
 pub(crate) mod storage;
 #[cfg(feature = "vulkan")]

@@ -59,16 +59,18 @@ windows = { version = "0.62", features = [
   "Win32_Graphics_Direct3D",
   "Win32_Graphics_Direct3D11",
   "Win32_Graphics_Gdi",
+  "Win32_Graphics_OpenGL",
   "Win32_System_Power",
   "Win32_System_SystemInformation",
   "Win32_System_SystemServices",
   "Win32_System_Registry",
   "Win32_System_Threading",
   "Win32_System_WindowsProgramming",
+  "Win32_UI_WindowsAndMessaging",
 ] }
 
 [features]
-default = ["vulkan", "battery", "opencl"]
+default = ["vulkan", "battery", "opencl", "opengl"]
 # Enumerate GPUs through the Vulkan loader (dynamically loaded at runtime, no SDK
 # needed at build time). Adds driver versions, device classes and heap sizes.
 vulkan = ["dep:ash"]
@@ -77,3 +79,6 @@ battery = ["dep:starship-battery"]
 # Ask the OpenCL ICD loader whether any platform is actually registered. Loaded
 # at runtime; nothing links against OpenCL at build time.
 opencl = ["dep:libloading"]
+# Ask the OpenGL driver for its version, at the capabilities tier. Loaded at
+# runtime: EGL on Linux, CGL on macOS, WGL on Windows.
+opengl = ["dep:libloading"]
