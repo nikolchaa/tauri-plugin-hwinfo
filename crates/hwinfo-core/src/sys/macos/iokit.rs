@@ -21,6 +21,8 @@ extern "C" {
     /// Consumes one reference to `matching`.
     fn IOServiceGetMatchingServices(port: u32, matching: *mut c_void, iter: *mut IoObject) -> i32;
     fn IOIteratorNext(iter: IoObject) -> IoObject;
+    fn IORegistryEntryFromPath(port: u32, path: *const c_char) -> IoObject;
+    fn KextManagerCopyLoadedKextInfo(identifiers: CFTypeRef, keys: CFTypeRef) -> CFTypeRef;
     fn IOObjectRelease(object: IoObject) -> i32;
     fn IORegistryEntryCreateCFProperty(
         entry: IoObject,
@@ -42,6 +44,16 @@ extern "C" {
     fn CFStringCreateWithCString(alloc: CFTypeRef, text: *const c_char, encoding: u32)
         -> CFTypeRef;
     fn CFRelease(object: CFTypeRef);
+    fn CFRetain(object: CFTypeRef) -> CFTypeRef;
+    fn CFDictionaryGetTypeID() -> usize;
+    fn CFDictionaryGetValue(dictionary: CFTypeRef, key: CFTypeRef) -> CFTypeRef;
+    fn CFArrayCreate(
+        alloc: CFTypeRef,
+        values: *const CFTypeRef,
+        count: isize,
+        callbacks: *const c_void,
+    ) -> CFTypeRef;
+    static kCFTypeArrayCallBacks: [usize; 6];
     fn CFGetTypeID(object: CFTypeRef) -> usize;
     fn CFDataGetTypeID() -> usize;
     fn CFStringGetTypeID() -> usize;
@@ -52,7 +64,7 @@ extern "C" {
     fn CFNumberGetValue(number: CFTypeRef, kind: isize, value: *mut c_void) -> u8;
 }
 
-struct Cf(CFTypeRef);
+pub struct Cf(CFTypeRef);
 
 impl Cf {
     fn new(object: CFTypeRef) -> Option<Self> {
@@ -63,7 +75,33 @@ impl Cf {
         Self::new(unsafe { CFStringCreateWithCString(std::ptr::null(), name.as_ptr(), UTF8) })
     }
 
-    fn bytes(&self) -> Option<Vec<u8>> {
+    pub fn get(&self, name: &CStr) -> Option<Cf> {
+        self.value(&Self::key(name)?)
+    }
+
+    fn value(&self, key: &Cf) -> Option<Cf> {
+        unsafe {
+            if CFGetTypeID(self.0) != CFDictionaryGetTypeID() {
+                return None;
+            }
+            let value = CFDictionaryGetValue(self.0, key.0);
+            (!value.is_null()).then(|| Cf(CFRetain(value)))
+        }
+    }
+
+    fn array(items: &[&Cf]) -> Option<Cf> {
+        let raw: Vec<CFTypeRef> = items.iter().map(|c| c.0).collect();
+        Self::new(unsafe {
+            CFArrayCreate(
+                std::ptr::null(),
+                raw.as_ptr(),
+                raw.len() as isize,
+                (&raw const kCFTypeArrayCallBacks).cast(),
+            )
+        })
+    }
+
+    pub fn bytes(&self) -> Option<Vec<u8>> {
         unsafe {
             if CFGetTypeID(self.0) != CFDataGetTypeID() {
                 return None;
@@ -75,7 +113,7 @@ impl Cf {
     }
 
     /// A CFString, or the NUL-terminated text Apple's drivers store as data.
-    fn text(&self) -> Option<String> {
+    pub fn text(&self) -> Option<String> {
         if unsafe { CFGetTypeID(self.0) } == unsafe { CFStringGetTypeID() } {
             let mut buffer = [0 as c_char; 256];
             let ok = unsafe {
@@ -92,7 +130,7 @@ impl Cf {
         clean(String::from_utf8_lossy(&bytes[..end]))
     }
 
-    fn number(&self) -> Option<u64> {
+    pub fn number(&self) -> Option<u64> {
         if unsafe { CFGetTypeID(self.0) } == unsafe { CFNumberGetTypeID() } {
             let mut value = 0i64;
             let ok = unsafe { CFNumberGetValue(self.0, SINT64, (&raw mut value).cast()) };
@@ -112,15 +150,25 @@ impl Drop for Cf {
     }
 }
 
-struct Entry(IoObject);
+pub struct Entry(IoObject);
 
 impl Entry {
-    fn property(&self, name: &CStr) -> Option<Cf> {
+    /// `IODeviceTree:/chosen` and the like.
+    pub fn at(path: &CStr) -> Option<Self> {
+        let entry = unsafe { IORegistryEntryFromPath(0, path.as_ptr()) };
+        (entry != 0).then_some(Self(entry))
+    }
+
+    pub fn platform() -> Option<Self> {
+        matching(c"IOPlatformExpertDevice").into_iter().next()
+    }
+
+    pub fn property(&self, name: &CStr) -> Option<Cf> {
         let key = Cf::key(name)?;
         Cf::new(unsafe { IORegistryEntryCreateCFProperty(self.0, key.0, std::ptr::null(), 0) })
     }
 
-    fn search(&self, name: &CStr) -> Option<Cf> {
+    pub fn search(&self, name: &CStr) -> Option<Cf> {
         let key = Cf::key(name)?;
         Cf::new(unsafe {
             IORegistryEntrySearchCFProperty(
@@ -140,7 +188,7 @@ impl Drop for Entry {
     }
 }
 
-fn matching(class: &CStr) -> Vec<Entry> {
+pub fn matching(class: &CStr) -> Vec<Entry> {
     let dictionary = unsafe { IOServiceMatching(class.as_ptr()) };
     if dictionary.is_null() {
         return Vec::new();
@@ -155,6 +203,20 @@ fn matching(class: &CStr) -> Vec<Entry> {
         (next != 0).then_some(Entry(next))
     })
     .collect()
+}
+
+/// `CFBundleVersion` of a loaded kext.
+fn kext_version(bundle: &str) -> Option<String> {
+    let id = Cf::key(&std::ffi::CString::new(bundle).ok()?)?;
+    let key = Cf::key(c"CFBundleVersion")?;
+    let ids = Cf::array(&[&id])?;
+    let keys = Cf::array(&[&key])?;
+    let info = Cf::new(unsafe { KextManagerCopyLoadedKextInfo(ids.0, keys.0) })?;
+    info.value(&id)?.value(&key)?.text()
+}
+
+fn driver_version(entry: &Entry) -> Option<String> {
+    kext_version(&entry.search(c"CFBundleIdentifier")?.text()?)
 }
 
 pub fn gpus() -> Vec<Gpu> {
@@ -183,6 +245,7 @@ pub fn gpus() -> Vec<Gpu> {
         }
         let mut gpu = blank_gpu("Apple Inc.".into(), model);
         gpu.kind = GpuKind::Integrated;
+        gpu.driver_version = driver_version(&entry);
         gpus.push(gpu);
     }
     gpus
@@ -212,6 +275,7 @@ fn pci_gpu(entry: &Entry) -> Gpu {
     gpu.device_id = id(c"device-id");
     gpu.device_id_hex = gpu.device_id.map(|v| format!("0x{v:04X}"));
     gpu.revision = id(c"revision-id");
+    gpu.driver_version = driver_version(entry);
     gpu.pci_bus = entry
         .property(c"pcidebug")
         .and_then(|v| v.text())

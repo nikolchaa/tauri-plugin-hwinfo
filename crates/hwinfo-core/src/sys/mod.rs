@@ -53,7 +53,7 @@ use self::unsupported as imp;
 
 pub(crate) mod util;
 
-#[cfg(any(target_os = "linux", target_os = "windows"))]
+#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
 pub(crate) mod edid;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 pub(crate) mod smbios;

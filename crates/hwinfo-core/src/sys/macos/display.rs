@@ -13,7 +13,8 @@
 use std::ffi::c_void;
 
 use super::super::util::pnp_vendor;
-use super::super::DisplayNative;
+use super::super::{edid, DisplayNative};
+use super::iokit;
 use crate::scan::{clean, Ctx};
 use crate::sys::util::edid_vendor_code;
 
@@ -62,6 +63,14 @@ extern "C" {
     fn CGDisplayModeGetPixelWidth(mode: *mut c_void) -> usize;
     fn CGDisplayModeGetPixelHeight(mode: *mut c_void) -> usize;
     fn CGDisplayModeRelease(mode: *mut c_void);
+    /// Returns a retained CFString such as `--------RRRRRRRRGGGGGGGGBBBBBBBB`.
+    fn CGDisplayModeCopyPixelEncoding(mode: *mut c_void) -> *const c_void;
+}
+
+#[link(name = "CoreFoundation", kind = "framework")]
+extern "C" {
+    fn CFStringGetLength(text: *const c_void) -> isize;
+    fn CFRelease(object: *const c_void);
 }
 
 /// Sentinel Core Graphics uses when a display reports no identifier.
@@ -83,10 +92,100 @@ pub fn displays(ctx: &mut Ctx) -> Vec<DisplayNative> {
 
     let main = unsafe { CGMainDisplayID() };
 
+    let panels = panels();
     ids.iter()
         .take(count as usize)
-        .map(|&id| build(id, main))
+        .map(|&id| {
+            let mut display = build(id, main);
+            let (vendor, product) =
+                unsafe { (CGDisplayVendorNumber(id), CGDisplayModelNumber(id)) };
+            if let Some(panel) = panels
+                .iter()
+                .find(|p| p.vendor == vendor && p.product == product)
+            {
+                if panel.name.is_some() {
+                    display.model.clone_from(&panel.name);
+                    display.name.clone_from(&panel.name);
+                }
+                display.manufacture_year = panel.year.or(display.manufacture_year);
+                display.serial = panel.serial.clone().or(display.serial.take());
+            }
+            display
+        })
         .collect()
+}
+
+/// The main display's current mode, in pixels.
+pub fn main_mode() -> Option<(u32, u32, Option<f64>)> {
+    let mode = unsafe { CGDisplayCopyDisplayMode(CGMainDisplayID()) };
+    if mode.is_null() {
+        return None;
+    }
+    unsafe {
+        let rate = CGDisplayModeGetRefreshRate(mode);
+        let size = (
+            CGDisplayModeGetPixelWidth(mode) as u32,
+            CGDisplayModeGetPixelHeight(mode) as u32,
+        );
+        CGDisplayModeRelease(mode);
+        (size.0 > 0 && size.1 > 0).then_some((
+            size.0,
+            size.1,
+            (rate > 0.0).then_some((rate * 100.0).round() / 100.0),
+        ))
+    }
+}
+
+struct Panel {
+    vendor: u32,
+    product: u32,
+    name: Option<String>,
+    year: Option<u32>,
+    serial: Option<String>,
+}
+
+/// What each panel says about itself: Intel Macs keep the raw EDID, Apple
+/// silicon a decoded copy in the framebuffer's display attributes.
+fn panels() -> Vec<Panel> {
+    let mut out: Vec<Panel> = iokit::matching(c"IODisplayConnect")
+        .iter()
+        .filter_map(|connect| connect.search(c"IODisplayEDID")?.bytes())
+        .filter(|edid| edid.len() >= 128)
+        .map(|edid| {
+            let mut decoded = DisplayNative::default();
+            edid::apply(&edid, &mut decoded);
+            Panel {
+                vendor: u32::from(u16::from_be_bytes([edid[8], edid[9]])),
+                product: u32::from(u16::from_le_bytes([edid[10], edid[11]])),
+                name: decoded.model,
+                year: decoded.manufacture_year,
+                serial: decoded.serial,
+            }
+        })
+        .collect();
+
+    out.extend(
+        iokit::matching(c"IOMobileFramebuffer")
+            .iter()
+            .filter_map(|fb| {
+                let attributes = fb
+                    .property(c"DisplayAttributes")?
+                    .get(c"ProductAttributes")?;
+                let number = |key: &std::ffi::CStr| attributes.get(key)?.number();
+                Some(Panel {
+                    vendor: number(c"LegacyManufacturerID")? as u32,
+                    product: number(c"ProductID")? as u32,
+                    name: attributes.get(c"ProductName").and_then(|n| n.text()),
+                    year: number(c"YearOfManufacture")
+                        .map(|y| y as u32)
+                        .filter(|&y| y > 1990),
+                    serial: attributes
+                        .get(c"AlphanumericSerialNumber")
+                        .and_then(|n| n.text()),
+                })
+            }),
+    );
+    out
 }
 
 fn build(id: CGDirectDisplayID, main: CGDirectDisplayID) -> DisplayNative {
@@ -105,6 +204,7 @@ fn build(id: CGDirectDisplayID, main: CGDirectDisplayID) -> DisplayNative {
     let mut refresh_rate_hz = None;
     let mut native_width = None;
     let mut native_height = None;
+    let mut bits_per_pixel = None;
     let mode = unsafe { CGDisplayCopyDisplayMode(id) };
     if !mode.is_null() {
         // SAFETY: non-null means Core Graphics handed us a retained mode.
@@ -117,6 +217,14 @@ fn build(id: CGDirectDisplayID, main: CGDirectDisplayID) -> DisplayNative {
             }
             native_width = Some(CGDisplayModeGetPixelWidth(mode) as u32);
             native_height = Some(CGDisplayModeGetPixelHeight(mode) as u32);
+            // One character per bit.
+            let encoding = CGDisplayModeCopyPixelEncoding(mode);
+            if !encoding.is_null() {
+                bits_per_pixel = u32::try_from(CFStringGetLength(encoding))
+                    .ok()
+                    .filter(|&n| n > 0);
+                CFRelease(encoding);
+            }
             CGDisplayModeRelease(mode);
         }
     }
@@ -161,12 +269,9 @@ fn build(id: CGDirectDisplayID, main: CGDirectDisplayID) -> DisplayNative {
         position_y: Some(bounds.origin.y as i32),
         is_primary: Some(id == main),
         is_internal: Some(builtin),
-        // Core Graphics does not report colour depth; every modern Mac is
-        // 32-bit or deeper and the field is not worth guessing at.
-        bits_per_pixel: None,
+        bits_per_pixel,
         physical_width_mm: (physical.width > 0.0).then_some(physical.width.round() as u32),
         physical_height_mm: (physical.height > 0.0).then_some(physical.height.round() as u32),
-        // Core Graphics exposes no manufacture date.
         manufacture_year: None,
         serial: usable(serial).then(|| clean(serial.to_string())).flatten(),
     }

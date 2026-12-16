@@ -17,6 +17,7 @@
 //! because the hardware has no such thing, not because a probe failed.
 
 use std::collections::HashMap;
+use std::ffi::CStr;
 
 use serde_json::Value;
 
@@ -133,7 +134,7 @@ pub fn cpu(ctx: &mut Ctx) -> Vec<CpuNative> {
         physical_cores: sysctl::integer("hw.physicalcpu").map(|v| v as u32),
         threads: sysctl::integer("hw.logicalcpu").map(|v| v as u32),
         base_frequency: mhz("hw.cpufrequency"),
-        max_frequency: mhz("hw.cpufrequency_max"),
+        max_frequency: mhz("hw.cpufrequency_max").or_else(apple_max_clock),
         current_frequency: mhz("hw.cpufrequency"),
         l1d_kb: kb("hw.l1dcachesize"),
         l1i_kb: kb("hw.l1icachesize"),
@@ -143,15 +144,41 @@ pub fn cpu(ctx: &mut Ctx) -> Vec<CpuNative> {
         // virtualises through the Hypervisor framework and advertises nothing
         // here, so absence is not a negative answer — hence the `Option`
         // rather than a bare false.
-        virtualization: sysctl::string("machdep.cpu.features").map(|features| {
-            features
-                .split_whitespace()
-                .any(|f| f.eq_ignore_ascii_case("VMX"))
-        }),
+        virtualization: sysctl::string("machdep.cpu.features")
+            .map(|features| {
+                features
+                    .split_whitespace()
+                    .any(|f| f.eq_ignore_ascii_case("VMX"))
+            })
+            .or_else(|| sysctl::integer("kern.hv_support").map(|v| v == 1)),
         microcode: sysctl::string("machdep.cpu.microcode_version"),
         temperature_c: None,
         serial: None,
     }]
+}
+
+/// The top of the power manager's DVFS tables, which Apple silicon publishes
+/// in Hz on early chips and kHz on later ones.
+fn apple_max_clock() -> Option<u32> {
+    let pmgr = iokit::Entry::at(c"IODeviceTree:/arm-io/pmgr")?;
+    [c"voltage-states1-sram", c"voltage-states5-sram"]
+        .iter()
+        .filter_map(|key| pmgr.property(key)?.bytes())
+        .flat_map(|bytes| {
+            bytes
+                .chunks_exact(8)
+                .map(|pair| u32::from_le_bytes([pair[0], pair[1], pair[2], pair[3]]))
+                .collect::<Vec<_>>()
+        })
+        .max()
+        .map(|raw| {
+            if raw > 100_000_000 {
+                raw / 1_000_000
+            } else {
+                raw / 1000
+            }
+        })
+        .filter(|mhz| (500..10_000).contains(mhz))
 }
 
 // ---------------------------------------------------------------------------
@@ -160,6 +187,13 @@ pub fn cpu(ctx: &mut Ctx) -> Vec<CpuNative> {
 
 pub fn gpus(ctx: &mut Ctx) -> Vec<Gpu> {
     let mut gpus = iokit::gpus();
+    if let [gpu] = gpus.as_mut_slice() {
+        gpu.current_resolution = display::main_mode().map(|(width, height, rate)| Resolution {
+            width,
+            height,
+            refresh_rate_hz: rate,
+        });
+    }
     if !ctx.wants(DetailLevel::Full) {
         return gpus;
     }
@@ -298,9 +332,15 @@ pub fn memory(ctx: &mut Ctx) -> MemoryNative {
         );
     }
 
+    // Intel Macs list empty slots alongside the populated ones.
+    let slots = entries
+        .iter()
+        .filter_map(|e| e.get("_items").and_then(Value::as_array))
+        .map(Vec::len)
+        .sum::<usize>();
     MemoryNative {
         slots_used: (!modules.is_empty()).then_some(modules.len() as u32),
-        slots_total: None,
+        slots_total: (!modules.is_empty() && slots > 0).then_some(slots as u32),
         modules,
     }
 }
@@ -550,13 +590,8 @@ pub fn displays(ctx: &mut Ctx) -> Vec<DisplayNative> {
 // ---------------------------------------------------------------------------
 
 pub fn board(ctx: &mut Ctx) -> Board {
-    // `hw.model` gives the model identifier ("MacBookPro18,3") for free.
-    // Everything else in the hardware report is either an identifier or
-    // firmware detail, so the spawn is only worth it when one of those was
-    // actually requested.
     let model = sysctl::string("hw.model");
-    let wants_report = ctx.mode.is_unsafe() || ctx.wants(DetailLevel::Full);
-    let entry = if wants_report {
+    let entry = if ctx.wants(DetailLevel::Full) {
         profiler(ctx, "SPHardwareDataType", "board")
             .first()
             .cloned()
@@ -564,54 +599,89 @@ pub fn board(ctx: &mut Ctx) -> Board {
     } else {
         Value::Null
     };
+    let platform = iokit::Entry::platform();
+    let platform_text = |key: &CStr| platform.as_ref()?.property(key)?.text();
+    let serial = platform_text(c"IOPlatformSerialNumber");
+    let uuid = platform_text(c"IOPlatformUUID");
+    // "MacBook Pro (14-inch, 2021)" on Apple silicon.
+    let family = node_text(c"IODeviceTree:/product", c"product-name")
+        .map(|name| name.split(" (").next().unwrap_or(&name).to_string())
+        .or_else(|| text(&entry, "machine_name"));
+    let rom = iokit::Entry::at(c"IODeviceTree:/rom");
+    let rom_text = |key: &CStr| rom.as_ref()?.property(key)?.text();
 
     Board {
         // A Mac has no logic-board identity separate from the machine itself.
         manufacturer: Some("Apple Inc.".into()),
-        product: model
-            .clone()
-            .or_else(|| text(&entry, "machine_model"))
-            .or_else(|| text(&entry, "machine_name")),
+        product: model.clone().or_else(|| text(&entry, "machine_model")),
         version: None,
-        serial: text(&entry, "serial_number"),
+        serial: serial.clone(),
         asset_tag: None,
         bios: Bios {
             vendor: Some("Apple Inc.".into()),
-            version: text(&entry, "boot_rom_version"),
-            release_date: None,
+            version: text(&entry, "boot_rom_version")
+                .or_else(|| {
+                    node_text(c"IODeviceTree:/chosen", c"system-firmware-version")
+                        .map(|v| v.trim_start_matches("iBoot-").to_string())
+                })
+                .or_else(|| rom_text(c"version")),
+            release_date: rom_text(c"release-date").as_deref().and_then(us_date),
             // Intel Macs booted an EFI-derived ROM; Apple silicon uses iBoot,
             // which is likewise not a legacy BIOS.
             mode: Some("UEFI".into()),
             secure_boot_enabled: None,
-            smbios_version: None,
+            smbios_version: smbios_version(),
         },
         chassis: Chassis {
             manufacturer: Some("Apple Inc.".into()),
-            // The model identifier names the form factor directly:
             // "MacBookPro18,3" against "Macmini9,1".
-            kind: model
-                .as_deref()
-                .or_else(|| entry.get("machine_name")?.as_str())
-                .map(|name| {
-                    if name.to_ascii_lowercase().contains("book") {
-                        "Notebook".into()
-                    } else {
-                        "Desktop".into()
-                    }
-                }),
+            kind: model.as_deref().or(family.as_deref()).map(|name| {
+                if name.to_ascii_lowercase().contains("book") {
+                    "Notebook".into()
+                } else {
+                    "Desktop".into()
+                }
+            }),
             version: None,
-            serial: None,
+            serial: serial.clone(),
         },
         system: SystemIdentity {
             manufacturer: Some("Apple Inc.".into()),
-            product: model.clone().or_else(|| text(&entry, "machine_model")),
+            product: model.or_else(|| text(&entry, "machine_model")),
             version: None,
-            family: text(&entry, "machine_name"),
+            family,
             sku: None,
-            uuid: text(&entry, "platform_UUID"),
-            serial: text(&entry, "serial_number"),
+            uuid,
+            serial,
         },
     }
+}
+
+fn node_text(path: &CStr, key: &CStr) -> Option<String> {
+    iokit::Entry::at(path)?.property(key)?.text()
+}
+
+/// `"12/19/2018"` → `"2018-12-19"`.
+fn us_date(raw: &str) -> Option<String> {
+    let mut parts = raw.trim().split('/').map(|p| p.parse::<u32>().ok());
+    let (month, day, year) = (parts.next()??, parts.next()??, parts.next()??);
+    ((1..=12).contains(&month) && (1..=31).contains(&day) && year > 1990)
+        .then(|| format!("{year:04}-{month:02}-{day:02}"))
+}
+
+/// Intel Macs keep an SMBIOS entry point; Apple silicon has none.
+fn smbios_version() -> Option<String> {
+    let eps = iokit::matching(c"AppleSMBIOS")
+        .into_iter()
+        .find_map(|e| e.property(c"SMBIOS-EPS")?.bytes())?;
+    let (major, minor) = if eps.starts_with(b"_SM3_") {
+        (*eps.get(7)?, *eps.get(8)?)
+    } else if eps.starts_with(b"_SM_") {
+        (*eps.get(6)?, *eps.get(7)?)
+    } else {
+        return None;
+    };
+    Some(format!("{major}.{minor}"))
 }
 
 /// ROCm has never supported macOS, so this is a definite negative rather than
@@ -624,30 +694,48 @@ pub fn hip(_ctx: &mut Ctx) -> crate::scan::compute::Hip {
 // OS
 // ---------------------------------------------------------------------------
 
-pub fn os(ctx: &mut Ctx) -> OsNative {
-    // The hardware UUID is the closest macOS equivalent of a machine ID, and
-    // it is only reachable through `system_profiler`. Since it is an
-    // identifier, the spawn is skipped entirely unless the caller asked for
-    // identifiers — which keeps a safe-mode scan free of processes.
-    let machine_id = ctx.mode.is_unsafe().then(|| {
-        profiler(ctx, "SPHardwareDataType", "os")
-            .first()
-            .and_then(|entry| text(entry, "platform_UUID"))
-    });
-
+pub fn os(_ctx: &mut Ctx) -> OsNative {
+    let version = sysctl::string("kern.osproductversion");
+    let model = sysctl::string("hw.model").unwrap_or_default();
     OsNative {
-        version: sysctl::string("kern.osproductversion"),
-        // `kern.osversion` is the build identifier `sw_vers -buildVersion`
-        // prints, without the process.
+        codename: version.as_deref().and_then(codename).map(str::to_string),
+        version,
+        // `kern.osversion` is what `sw_vers -buildVersion` prints.
         build: sysctl::string("kern.osversion"),
         edition: None,
-        codename: None,
-        // The sysctl reports that a hypervisor is present but never which one.
         virtualization: sysctl::flag("kern.hv_vmm_present")
             .unwrap_or(false)
-            .then(|| "hypervisor".to_string()),
-        machine_id: machine_id.flatten(),
+            .then(|| hypervisor(&model).to_string()),
+        machine_id: iokit::Entry::platform().and_then(|p| p.property(c"IOPlatformUUID")?.text()),
         user: std::env::var("USER").ok().and_then(clean),
+    }
+}
+
+fn codename(version: &str) -> Option<&'static str> {
+    let mut parts = version.split('.').map(|p| p.parse::<u32>().ok());
+    let (major, minor) = (parts.next()??, parts.next().flatten().unwrap_or(0));
+    Some(match (major, minor) {
+        (27, _) => "Golden Gate",
+        (26, _) => "Tahoe",
+        (15, _) => "Sequoia",
+        (14, _) => "Sonoma",
+        (13, _) => "Ventura",
+        (12, _) => "Monterey",
+        (11, _) => "Big Sur",
+        (10, 15) => "Catalina",
+        (10, 14) => "Mojave",
+        (10, 13) => "High Sierra",
+        _ => return None,
+    })
+}
+
+/// The model identifier a hypervisor gives its virtual Mac.
+fn hypervisor(model: &str) -> &'static str {
+    match model {
+        m if m.starts_with("VirtualMac") => "Apple Virtualization",
+        m if m.starts_with("VMware") => "VMware",
+        m if m.starts_with("Parallels") => "Parallels",
+        _ => "hypervisor",
     }
 }
 
@@ -795,6 +883,36 @@ mod tests {
             }
         }
         assert!(differences.is_empty(), "\n{}", differences.join("\n"));
+    }
+
+    /// Identifiers are compared, never printed.
+    #[test]
+    fn registry_identity_matches_system_profiler() {
+        let mut ctx = Ctx::new(ScanMode::Unsafe, DetailLevel::Summary);
+        let report = profiler(&mut ctx, "SPHardwareDataType", "test")
+            .first()
+            .cloned()
+            .unwrap_or(Value::Null);
+        let board = board(&mut ctx);
+        assert!(
+            text(&report, "platform_UUID") == board.system.uuid,
+            "hardware UUID differs"
+        );
+        assert!(
+            text(&report, "serial_number") == board.system.serial,
+            "serial number differs"
+        );
+        if let (Some(name), Some(family)) = (text(&report, "machine_name"), board.system.family) {
+            assert_eq!(family, name);
+        }
+    }
+
+    #[test]
+    fn codenames_follow_the_version() {
+        assert_eq!(codename("26.1"), Some("Tahoe"));
+        assert_eq!(codename("15.6.1"), Some("Sequoia"));
+        assert_eq!(codename("10.15.7"), Some("Catalina"));
+        assert_eq!(codename("9.0"), None);
     }
 
     #[test]
