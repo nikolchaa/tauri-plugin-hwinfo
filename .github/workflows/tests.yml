@@ -25,6 +25,11 @@ on:
         description: "Branch, tag or commit to test (empty = current default branch)"
         required: false
         default: ""
+      platform:
+        description: "Run every platform, or only one (mobile type-checks run with all)"
+        type: choice
+        options: [all, linux, macos, windows]
+        default: all
       run-example:
         description: "Also run the `dump` example for a full JSON smoke test"
         type: boolean
@@ -52,19 +57,15 @@ jobs:
       # Report every platform's result rather than stopping at the first red.
       fail-fast: false
       # `gpu-apis` is what each runner's stack is known to expose; see
-      # `expected_gpu_apis_are_detected` in tests/scan.rs.
+      # `expected_gpu_apis_are_detected` in tests/scan.rs. The Apple-silicon VM
+      # has no GPU passthrough: system_profiler lists no graphics processor at
+      # all, so there is nothing to expect.
       matrix:
-        include:
-          - os: ubuntu-latest
-            gpu-apis: vulkan,opencl
-          # An Apple-silicon VM without GPU passthrough: system_profiler lists
-          # no graphics processor at all, so there is nothing to expect.
-          - os: macos-latest
-            gpu-apis: ""
-          - os: macos-15-intel
-            gpu-apis: metal
-          - os: windows-latest
-            gpu-apis: directx
+        include: ${{ fromJSON(
+          inputs.platform == 'linux' && '[{"os":"ubuntu-latest","gpu-apis":"vulkan,opencl"}]' ||
+          inputs.platform == 'macos' && '[{"os":"macos-latest","gpu-apis":""},{"os":"macos-15-intel","gpu-apis":"metal"}]' ||
+          inputs.platform == 'windows' && '[{"os":"windows-latest","gpu-apis":"directx"}]' ||
+          '[{"os":"ubuntu-latest","gpu-apis":"vulkan,opencl"},{"os":"macos-latest","gpu-apis":""},{"os":"macos-15-intel","gpu-apis":"metal"},{"os":"windows-latest","gpu-apis":"directx"}]') }}
 
     steps:
       - name: Checkout
@@ -162,6 +163,7 @@ jobs:
   # iOS needs the Apple SDK, so it has to run on a macOS runner.
   mobile:
     name: ${{ matrix.target }}
+    if: inputs.platform == 'all'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
