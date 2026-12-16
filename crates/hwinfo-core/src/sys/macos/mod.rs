@@ -889,7 +889,8 @@ mod tests {
     #[test]
     fn registry_identity_matches_system_profiler() {
         let mut ctx = Ctx::new(ScanMode::Unsafe, DetailLevel::Summary);
-        let report = profiler(&mut ctx, "SPHardwareDataType", "test")
+        // `mini` leaves out everything personal, the UUID and serial included.
+        let report = profiler_at(&mut ctx, "SPHardwareDataType", "test", "full")
             .first()
             .cloned()
             .unwrap_or(Value::Null);
