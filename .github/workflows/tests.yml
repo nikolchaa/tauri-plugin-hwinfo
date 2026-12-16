@@ -129,6 +129,15 @@ jobs:
           HWINFO_EXPECT_GPU_APIS: ${{ matrix.gpu-apis }}
         run: cargo test --all-features -- --nocapture
 
+      # A test that dies on a signal prints nothing of its own; the crash
+      # report macOS writes has the backtrace.
+      - name: Crash reports (macOS)
+        if: failure() && runner.os == 'macOS'
+        run: |
+          sleep 10
+          find ~/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports \
+            -name 'hwinfo_core*' -newer Cargo.toml -exec head -c 20000 {} \; 2>/dev/null || true
+
       # Safe mode keeps hardware identifiers out of the public CI log and the
       # artifact; this step proves the whole pipeline produces parseable JSON
       # without crashing. It runs after failed tests too: that is exactly when
