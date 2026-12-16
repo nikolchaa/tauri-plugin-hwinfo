@@ -1,4 +1,4 @@
-use sysinfo::Disks;
+use sysinfo::{DiskRefreshKind, Disks};
 
 use super::{clean, to_mb, Ctx};
 use crate::models::*;
@@ -15,16 +15,19 @@ pub fn collect(ctx: &mut Ctx) -> Storage {
         }
     }
 
-    let mounted = match Disks::new_with_refreshed_list() {
-        Ok(mounted) => mounted,
-        Err(e) => {
-            ctx.warn(format!("storage: mounted volumes unavailable: {e}"));
-            return Storage {
-                disks,
-                volumes: Vec::new(),
-            };
-        }
-    };
+    // Only sizes are read: the media kind and I/O counters `sysinfo` would
+    // otherwise fetch cost a device query per volume and go unused here.
+    let mounted =
+        match Disks::new_with_refreshed_list_specifics(DiskRefreshKind::nothing().with_storage()) {
+            Ok(mounted) => mounted,
+            Err(e) => {
+                ctx.warn(format!("storage: mounted volumes unavailable: {e}"));
+                return Storage {
+                    disks,
+                    volumes: Vec::new(),
+                };
+            }
+        };
     let filesystems = FilesystemIds::read(ctx);
     let volumes = mounted
         .iter()
