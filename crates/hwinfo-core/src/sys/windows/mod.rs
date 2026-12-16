@@ -1045,7 +1045,28 @@ mod tests {
                 _ => None,
             };
             diff.check(&what("virtualization"), firmware, cpu.virtualization);
-            diff.check_private(&what("ID"), row.text("ProcessorId"), cpu.serial.clone());
+            let wmi_id = row.text("ProcessorId");
+            if wmi_id != cpu.serial {
+                // The ID is a CPU signature, not a serial, but it is still
+                // kept out of the log: only the differing bits are shown.
+                let bits = |id: &Option<String>| {
+                    id.as_deref().and_then(|v| u64::from_str_radix(v, 16).ok())
+                };
+                let firmware = smbios::structures(4)
+                    .first()
+                    .and_then(firmware_processor_id);
+                let xor = |other: &Option<String>| {
+                    bits(&wmi_id)
+                        .zip(bits(other))
+                        .map(|(a, b)| format!("{:016X}", a ^ b))
+                };
+                diff.0.push(format!(
+                    "{}: differs from CPUID in {:?}, from the firmware record in {:?}",
+                    what("ID"),
+                    xor(&processor_id()),
+                    xor(&firmware)
+                ));
+            }
         }
         diff.finish();
     }
