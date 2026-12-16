@@ -392,6 +392,14 @@ pub fn disks(ctx: &mut Ctx) -> Vec<Disk> {
         "disk media type",
     );
 
+    let styles = query(
+        ctx,
+        "ROOT\\Microsoft\\Windows\\Storage",
+        "MSFT_Disk",
+        &["Number", "PartitionStyle"],
+        "partition tables",
+    );
+
     query(
         ctx,
         "ROOT\\CIMV2",
@@ -447,7 +455,15 @@ pub fn disks(ctx: &mut Ctx) -> Vec<Disk> {
             is_removable: row
                 .text("MediaType")
                 .map(|m| m.to_ascii_lowercase().contains("removable")),
-            partition_table: None,
+            partition_table: styles
+                .iter()
+                .find(|p| p.number("Number").is_some_and(|n| Some(n) == index))
+                .and_then(|p| p.number("PartitionStyle"))
+                .and_then(|style| match style {
+                    1 => Some("MBR".to_string()),
+                    2 => Some("GPT".to_string()),
+                    _ => None,
+                }),
             partition_count: row.number("Partitions").map(|v| v as u32),
             serial: row.text("SerialNumber"),
         }
