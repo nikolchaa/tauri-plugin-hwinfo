@@ -209,6 +209,10 @@ their payload directly.
 
 ## 📜 Output shape
 
+Abridged below. [`tests/contract/SystemInfo.json`](tests/contract/SystemInfo.json)
+has every field filled, and [the contract reference](docs/CONTRACT.md) says
+where each one comes from on each platform.
+
 ```jsonc
 {
   "scan": {

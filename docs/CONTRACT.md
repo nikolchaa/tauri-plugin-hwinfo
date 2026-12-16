@@ -58,21 +58,21 @@ One entry per physical package.
 | `architecture` | `string` | — | | ✅ | ✅ | ✅ | `"x86_64"`, `"aarch64"`. |
 | `physicalCores` | `number?` | — | | ✅ | ✅ | ✅ | |
 | `threads` | `number` | — | | ✅ | ✅ | ✅ | Logical processors. |
-| `baseFrequency` | `number?` | — | | ✅ | ⚠️ | ⚠️ | Linux needs `intel_pstate`. Absent on Apple silicon. |
-| `maxFrequency` | `number` | — | | ✅ | ✅ | ⚠️ | **Highest advertised *or observed*.** No OS publishes a turbo ceiling. |
+| `baseFrequency` | `number?` | — | | ✅ | ✅ | ⚠️ | Linux: `intel_pstate`, else ACPI CPPC's nominal frequency. Apple silicon publishes no base clock. |
+| `maxFrequency` | `number` | — | | ✅ | ✅ | ✅ | **Highest advertised *or observed*.** Apple silicon: the top of the power manager's DVFS table. |
 | `currentFrequency` | `number?` | — | | ✅ | ✅ | ⚠️ | |
 | `socket` | `string?` | `full` | | ✅ | ⚠️ | ❌ | Linux: SMBIOS, root-only. Macs have no socket. |
 | `family` / `modelId` / `stepping` | `number?` | — | | ✅ | ✅ | ✅ | CPUID. x86 only. |
 | `microcode` | `string?` | — | | ✅ | ✅ | ⚠️ | Intel Macs only. |
 | `cache.l1dKb` / `l1iKb` / `l2Kb` / `l3Kb` | `number?` | — | | ✅ | ✅ | ✅ | KiB. L1/L2 summed per package. |
 | `features[]` | `string[]` | — | | ✅ | ✅ | ✅ | Upper-case, sorted. Empty on non-x86. |
-| `virtualization` | `boolean?` | — | | ✅ | ✅ | ⚠️ | `null` on Apple silicon: absence is not a negative. |
+| `virtualization` | `boolean?` | — | | ✅ | ✅ | ✅ | Apple silicon: whether Hypervisor.framework is supported. |
 | `hypervisor` | `string?` | — | | ✅ | ✅ | ✅ | CPUID vendor when virtualised. |
 | `simultaneousMultithreading` | `boolean?` | — | | ✅ | ✅ | ✅ | |
 | `usagePercent` | `number?` | `full` | | ✅ | ✅ | ✅ | Costs a sampling interval. |
 | `temperatureC` | `number?` | `full` | | ⚠️ | ✅ | ⚠️ | Windows needs elevation and an ACPI zone. |
 | `cores[]` | `CpuCore[]` | `full` | | ✅ | ✅ | ✅ | `id`, `usagePercent`, `frequency`. Empty below `full`. |
-| `serial` | `string?` | — | `unsafe` | ✅ | ❌ | ❌ | Disabled in hardware since the Pentium III on Linux/macOS. |
+| `serial` | `string?` | — | `unsafe` | ✅ | ❌ | ❌ | Windows: the CPUID signature `Win32_Processor` calls `ProcessorId`. Processor serial numbers have been disabled in hardware since the Pentium III. |
 
 ## `gpu[]` — `Gpu`
 
@@ -87,10 +87,10 @@ One entry per adapter, including integrated and software ones.
 | `subsystemId` / `revision` | `string?` / `number?` | — | | ✅ | ✅ | ⚠️ | |
 | `vramMb` | `number?` | — | | ✅ | ⚠️ | ⚠️ | Windows uses DXGI, not the broken WMI `AdapterRAM`. Linux: amdgpu/i915 only until Vulkan or `nvidia-smi` fills in. |
 | `sharedMemoryMb` | `number?` | — | | ✅ | ⚠️ | ⚠️ | Linux: amdgpu's GTT aperture. |
-| `driverVersion` | `string?` | — | | ✅ | ⚠️ | ❌ | Linux: out-of-tree modules only, or via Vulkan. |
-| `driverDate` | `string?` | — | | ✅ | ❌ | ❌ | |
-| `pciBus` | `string?` | — | | ⚠️ | ✅ | ⚠️ | Windows needs `VK_EXT_pci_bus_info`. |
-| `currentResolution` | `Resolution?` | — | | ✅ | ❌ | ❌ | |
+| `driverVersion` | `string?` | — | | ✅ | ✅ | ✅ | Linux: the module's own version, Vulkan's at `capabilities`, else the kernel release for in-tree drivers. macOS: the GPU kext's version. |
+| `driverDate` | `string?` | — | | ✅ | ❌ | ❌ | Linux and macOS drivers carry no release date. |
+| `pciBus` | `string?` | — | | ✅ | ✅ | ⚠️ | Windows assumes PCI segment 0. Apple silicon GPUs are not PCI devices. |
+| `currentResolution` | `Resolution?` | — | | ✅ | ✅ | ⚠️ | Linux: the first lit output; a GPU with none lit is never opened. macOS: single-GPU Macs. |
 | `uuid` | `string?` | `capabilities` | `unsafe` | ✅ | ✅ | ⚠️ | From Vulkan. |
 
 Adapters are enumerated from DRM nodes; any display-class PCI device no driver
@@ -111,14 +111,14 @@ identifiers only, on every distro that mounts sysfs.
 | `cudaVersion` | `string?` | ✅ | ✅ | ❌ | e.g. `"12.4"`. Needs `nvidia-smi`. |
 | `computeCapability` | `string?` | ✅ | ✅ | ❌ | e.g. `"8.6"`. Needs `nvidia-smi`. |
 | `hip` | `boolean` | ✅ | ✅ | ❌ | ROCm does not target macOS. Linux finds the runtime in `/opt/rocm`, `/usr/lib64` and multiarch dirs. |
-| `hipVersion` | `string?` | ❌ | ✅ | ❌ | Linux: the runtime library's own soname (`libamdhip64.so.6.2.41134`). |
-| `rocmVersion` | `string?` | ⚠️ | ✅ | ❌ | Windows: from the `HIP_PATH` install path. Linux: `/opt/rocm*/.info/version`, else derived from the HIP runtime version. |
-| `gfxArchitecture` | `string?` | ❌ | ✅ | ❌ | e.g. `"gfx1100"`. From `amdkfd` topology; Windows has no equivalent. |
+| `hipVersion` | `string?` | ✅ | ✅ | ❌ | Linux: the runtime library's soname (`libamdhip64.so.6.2.41134`). Windows: asks the loaded runtime. |
+| `rocmVersion` | `string?` | ✅ | ✅ | ❌ | Windows: the `HIP_PATH` install path, else the runtime version. Linux: `/opt/rocm*/.info/version`, else derived from the HIP runtime version. |
+| `gfxArchitecture` | `string?` | ✅ | ✅ | ❌ | e.g. `"gfx1100"`. Linux: `amdkfd` topology. Windows: the HIP runtime's device properties. |
 | `directxFeatureLevel` | `string?` | ✅ **(`full`)** | ❌ | ❌ | e.g. `"12_1"`. Creates a D3D11 device — wakes a sleeping dGPU. |
 | `metal` | `boolean` | ❌ | ❌ | ✅ | Follows from the target, not a probe. |
 | `opencl` | `boolean` | ✅ | ✅ | ✅ | Real `clGetPlatformIDs` call. |
 | `openclVersion` | `string?` | ✅ | ✅ | ✅ | e.g. `"3.0"`. |
-| `openglVersion` | `string?` | ❌ | ❌ | ❌ | Reserved; not yet probed on any platform. |
+| `openglVersion` | `string?` | ⚠️ | ✅ | ✅ | e.g. `"4.6"`. Linux: EGL, per GPU. macOS: CGL, per renderer. Windows: WGL reaches only the adapter the desktop runs on. |
 
 ## `memory` — `Memory`
 
@@ -183,7 +183,7 @@ Linux reads `/sys/block`; Windows merges two WMI classes.
 | `sizeMb` | `number?` | ✅ | ✅ | ✅ | Raw capacity. |
 | `firmwareRevision` | `string?` | ✅ | ✅ | ✅ | |
 | `isRemovable` | `boolean?` | ✅ | ✅ | ✅ | |
-| `partitionTable` | `string?` | ❌ | ❌ | ⚠️ | `"GPT"`, `"MBR"`. macOS only where the report spells it. |
+| `partitionTable` | `string?` | ✅ | ✅ | ⚠️ | `"GPT"`, `"MBR"`. Linux: udev's record. macOS only where the report spells it. |
 | `partitionCount` | `number?` | ✅ | ✅ | ⚠️ | macOS only where a volumes list is reported. |
 | `serial` | `string?` | ✅ | ⚠️ | ✅ | *Identifying.* Linux needs root for NVMe serials. |
 
@@ -206,18 +206,18 @@ Linux reads `/sys/block`; Windows merges two WMI classes.
 
 | Field | Type | Mode | Win | Linux | macOS | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
-| `name` | `string?` | | ✅ | ✅ | ⚠️ | `"\\\\.\\DISPLAY1"`, `"eDP-1"`. |
-| `manufacturer` / `model` | `string?` | | ✅ | ✅ | ⚠️ | Decoded from EDID. |
+| `name` | `string?` | | ✅ | ✅ | ⚠️ | `"\\\\.\\DISPLAY1"`, `"eDP-1"`, `"LG HDR 4K"`. macOS names a panel only when it describes itself. |
+| `manufacturer` / `model` | `string?` | | ✅ | ✅ | ✅ | Decoded from EDID; on Apple silicon from the framebuffer's display attributes. |
 | `resolution` | `Resolution` | | ✅ | ✅ | ✅ | Current mode. Linux reads it, and the exact refresh rate, from the DRM mode ioctls on `/dev/dri`, which need a local seat session or the `video` group. |
 | `nativeResolution` | `Resolution?` | | ✅ | ✅ | ✅ | Only when it differs. |
 | `scaleFactor` | `number` | | ✅ | ✅ | ✅ | From the Tauri runtime. |
 | `positionX` / `positionY` | `number` | | ✅ | ✅ | ✅ | |
 | `isPrimary` | `boolean` | | ✅ | ✅ | ✅ | |
-| `isInternal` | `boolean?` | | ⚠️ | ✅ | ✅ | |
-| `bitsPerPixel` | `number?` | | ✅ | ❌ | ❌ | |
+| `isInternal` | `boolean?` | | ✅ | ✅ | ✅ | Windows: the output technology of the display path. |
+| `bitsPerPixel` | `number?` | | ✅ | ✅ | ✅ | Linux: the scanned-out framebuffer's format. |
 | `physicalWidthMm` / `physicalHeightMm` | `number?` | | ✅ | ✅ | ✅ | |
 | `diagonalInches` | `number?` | | ✅ | ✅ | ✅ | Derived. |
-| `manufactureYear` | `number?` | | ✅ | ✅ | ❌ | |
+| `manufactureYear` | `number?` | | ✅ | ✅ | ✅ | |
 | `serial` | `string?` | `unsafe` | ✅ | ✅ | ✅ | EDID serial. |
 
 > Without a window system, as from
@@ -249,14 +249,14 @@ Empty on a desktop. Requires the `battery` cargo feature.
 | `manufacturer` / `product` / `version` | `string?` | | ✅ | ✅ | ✅ | |
 | `serial` / `assetTag` | `string?` | `unsafe` | ✅ | ⚠️ | ⚠️ | Linux: root-only. |
 | `bios.vendor` / `.version` | `string?` | | ✅ | ✅ | ✅ | |
-| `bios.releaseDate` | `string?` | | ✅ | ✅ | ❌ | |
+| `bios.releaseDate` | `string?` | | ✅ | ✅ | ⚠️ | Intel Macs only; iBoot carries no date. |
 | `bios.mode` | `string?` | | ✅ | ✅ | ✅ | `"UEFI"` or `"Legacy"`. |
 | `bios.secureBootEnabled` | `boolean?` | | ✅ | ⚠️ | ❌ | Linux x86: the kernel's boot record, at every level. Elsewhere the `SecureBoot` EFI variable, at `full` only: reading it is a firmware call that can stall for a second. |
-| `bios.smbiosVersion` | `string?` | | ✅ | ❌ | ❌ | |
+| `bios.smbiosVersion` | `string?` | | ✅ | ❌ | ⚠️ | Linux keeps the entry point root-only. Intel Macs only. |
 | `chassis.manufacturer` / `.kind` / `.version` | `string?` | | ✅ | ✅ | ⚠️ | `"Desktop"`, `"Notebook"`. |
-| `chassis.serial` | `string?` | `unsafe` | ✅ | ⚠️ | ❌ | |
+| `chassis.serial` | `string?` | `unsafe` | ✅ | ⚠️ | ✅ | macOS: the machine's serial. |
 | `system.manufacturer` / `.product` / `.version` / `.family` | `string?` | | ✅ | ✅ | ✅ | |
-| `system.sku` / `.uuid` / `.serial` | `string?` | `unsafe` | ✅ | ⚠️ | ⚠️ | macOS UUID/serial need a `system_profiler` call, so unsafe mode only. |
+| `system.sku` / `.uuid` / `.serial` | `string?` | `unsafe` | ✅ | ⚠️ | ⚠️ | Macs have no SKU. |
 
 ## `os` — `Os`
 
@@ -265,13 +265,13 @@ Empty on a desktop. Requires the `battery` cargo feature.
 | `name` / `family` / `version` | `string` | | ✅ | ✅ | ✅ | `family` is `windows`/`linux`/`macos`. |
 | `longVersion` | `string?` | | ✅ | ✅ | ✅ | |
 | `kernelVersion` | `string?` | | ✅ | ✅ | ✅ | |
-| `build` | `string?` | | ✅ | ❌ | ✅ | `"26100.1742"`, `"23F79"`. |
-| `edition` | `string?` | | ✅ | ⚠️ | ❌ | |
-| `codename` | `string?` | | ✅ | ✅ | ❌ | `"24H2"`, `"noble"`. |
+| `build` | `string?` | | ✅ | ⚠️ | ✅ | `"26100.1742"`, `"23F79"`. Linux: `BUILD_ID` or `IMAGE_VERSION` from os-release, where the distribution sets one. |
+| `edition` | `string?` | | ✅ | ⚠️ | ❌ | Linux: os-release `VARIANT`. macOS has no editions. |
+| `codename` | `string?` | | ✅ | ✅ | ✅ | `"24H2"`, `"noble"`, `"Tahoe"`. |
 | `distributionId` | `string?` | | ✅ | ✅ | ✅ | |
 | `architecture` | `string` | | ✅ | ✅ | ✅ | |
 | `uptimeSecs` / `bootTimeSecs` | `number` | | ✅ | ✅ | ✅ | |
-| `virtualization` | `string?` | | ✅ | ✅ | ⚠️ | Linux also detects Docker/Podman/LXC and WSL. |
+| `virtualization` | `string?` | | ✅ | ✅ | ✅ | Linux also detects Docker/Podman/LXC and WSL. |
 | `hostname` | `string?` | `unsafe` | ✅ | ✅ | ✅ | |
 | `machineId` | `string?` | `unsafe` | ✅ | ✅ | ✅ | `MachineGuid` / `/etc/machine-id` / hardware UUID. |
 | `user` | `string?` | `unsafe` | ✅ | ✅ | ✅ | |
