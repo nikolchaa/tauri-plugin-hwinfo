@@ -8,7 +8,7 @@
     "type": "git",
     "url": "git+https://github.com/nikolchaa/tauri-plugin-hwinfo.git"
   },
-  "homepage": "https://github.com/nikolchaa/tauri-plugin-hwinfo",
+  "homepage": "https://nikolchaa.com/project/tauri-plugin-hwinfo",
   "bugs": "https://github.com/nikolchaa/tauri-plugin-hwinfo/issues",
   "type": "module",
   "types": "./dist-js/index.d.ts",
