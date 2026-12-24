@@ -130,6 +130,9 @@ jobs:
     name: Linux - MSRV cargo check
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    env:
+      # Skip dependency releases that need a newer Rust while older ones will do.
+      CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS: fallback
 
     steps:
       - name: Checkout
