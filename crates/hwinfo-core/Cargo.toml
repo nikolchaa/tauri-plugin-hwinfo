@@ -1,6 +1,6 @@
 [package]
 name = "hwinfo-core"
-version = "1.2.0"
+version = "1.2.1"
 edition = "2021"
 authors = ["Nikola Ranđelović <contact@nikolchaa.com>"]
 description = "Fast, cross-platform hardware and system inspection: CPU, GPU, memory, storage, network, displays, batteries, motherboard and OS. The engine behind tauri-plugin-hwinfo."
