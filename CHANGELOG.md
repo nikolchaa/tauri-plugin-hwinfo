@@ -13,8 +13,8 @@ Virtual machines' GPUs are recognised on Windows and macOS.
 
 - `gpu[].kind` is `virtual` for a virtual machine's adapter on Windows and
   macOS too, as it already was on Linux. Both went by its memory, which made
-  Hyper-V's `integrated` and Apple's `discrete`. Parallels' is known on every
-  platform now.
+  Hyper-V's `integrated` and Apple's `discrete`. Parallels' and Amazon EC2's
+  are known on every platform now.
 
 ## [1.2.0]
 

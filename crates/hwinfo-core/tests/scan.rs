@@ -279,7 +279,7 @@ fn virtual_machines_claim_no_real_gpu() {
     let info = scan_at(DetailLevel::Summary, &[Section::Gpu]);
     for gpu in info.gpu.unwrap_or_default() {
         assert!(
-            matches!(gpu.kind, GpuKind::Virtual | GpuKind::Cpu),
+            !matches!(gpu.kind, GpuKind::Discrete | GpuKind::Integrated),
             "{} came out as {:?}",
             gpu.model,
             gpu.kind

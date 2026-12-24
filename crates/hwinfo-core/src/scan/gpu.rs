@@ -63,14 +63,21 @@ fn is_virtual(gpu: &Gpu) -> bool {
         0x1AB8, // Parallels
         0x1414, // Microsoft Hyper-V
     ];
-    const APPLE_PARAVIRTUAL: (u32, u32) = (0x106B, 0xEEEE);
+    // Their makers have real hardware too.
+    const DEVICES: [(u32, u32); 2] = [
+        (0x106B, 0xEEEE), // Apple's paravirtualised GPU
+        (0x1D0F, 0x1111), // Amazon EC2
+    ];
 
     // WARP carries Microsoft's ID as well.
     if gpu.kind == GpuKind::Cpu {
         return false;
     }
     gpu.vendor_id.is_some_and(|id| VENDORS.contains(&id))
-        || gpu.vendor_id.zip(gpu.device_id) == Some(APPLE_PARAVIRTUAL)
+        || gpu
+            .vendor_id
+            .zip(gpu.device_id)
+            .is_some_and(|ids| DEVICES.contains(&ids))
         // Hyper-V's isn't a PCI device on Windows, so its IDs may not say.
         || gpu.model.contains("Hyper-V")
 }
@@ -408,6 +415,7 @@ mod tests {
                 "Apple Paravirtualized Graphics Device",
                 Discrete,
             ),
+            (0x1D0F, 0x1111, "Device 0x1111", Unknown),
             (0, 0, "Microsoft Hyper-V Video", Integrated),
         ] {
             assert!(seen_as_virtual(vendor, device, model, guess), "{model}");
