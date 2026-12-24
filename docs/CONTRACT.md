@@ -81,7 +81,7 @@ One entry per adapter, including integrated and software ones.
 | Field | Type | Detail | Mode | Win | Linux | macOS | Notes |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `manufacturer` / `model` | `string` | — | | ✅ | ⚠️ | ✅ | Linux names AMD adapters from libdrm's `amdgpu.ids` (`"AMD Radeon RX 6950 XT"`) on an exact device and revision match, others from `pci.ids`; failing both, Vulkan supplies one. |
-| `kind` | `GpuKind` | ⚠️ | | ✅ | ✅ | ✅ | `discrete`/`integrated`/`virtual`/`cpu`/`unknown`. Settled at `capabilities`+, where Vulkan asks the driver. Below that, Linux answers from sysfs where the kernel says (Intel's `00:02.0`, `amdgpu`'s `board_info` / `in1_input`, the proprietary NVIDIA driver, hypervisor vendors) and `unknown` otherwise; Windows guesses from DXGI's dedicated memory. |
+| `kind` | `GpuKind` | ⚠️ | | ✅ | ✅ | ✅ | `discrete`/`integrated`/`virtual`/`cpu`/`unknown`. Settled at `capabilities`+, where Vulkan asks the driver. Below that, a virtual machine's adapter is known by its maker everywhere; for the rest, Linux answers from sysfs where the kernel says (Intel's `00:02.0`, `amdgpu`'s `board_info` / `in1_input`, the proprietary NVIDIA driver) and `unknown` otherwise; Windows guesses from DXGI's dedicated memory. |
 | `vendorId` / `vendorIdHex` | `number?` / `string?` | — | | ✅ | ✅ | ⚠️ | |
 | `deviceId` / `deviceIdHex` | `number?` / `string?` | — | | ✅ | ✅ | ⚠️ | |
 | `subsystemId` / `revision` | `string?` / `number?` | — | | ✅ | ✅ | ⚠️ | |

@@ -3,7 +3,7 @@
 //! These assert on the shape of the contract rather than on specific values,
 //! so they hold on any machine.
 
-use hwinfo_core::{DetailLevel, ScanMode, ScanOptions, Section, SystemInfo};
+use hwinfo_core::{DetailLevel, GpuKind, ScanMode, ScanOptions, Section, SystemInfo};
 
 fn scan(mode: ScanMode, sections: Option<Vec<Section>>) -> SystemInfo {
     let options = ScanOptions::new().mode(mode).detail(DetailLevel::Full);
@@ -265,6 +265,24 @@ fn expected_gpu_apis_are_detected() {
             "expected {api} on this runner, but no adapter reports it.\n\
              adapters:\n  {found}\nwarnings: {:?}",
             info.scan.warnings
+        );
+    }
+}
+
+/// The runners that name their GPU APIs are all virtual machines, so none has a
+/// real GPU. Runs at `summary`, where the kind is a guess.
+#[test]
+fn virtual_machines_claim_no_real_gpu() {
+    if std::env::var_os("HWINFO_EXPECT_GPU_APIS").is_none() {
+        return;
+    }
+    let info = scan_at(DetailLevel::Summary, &[Section::Gpu]);
+    for gpu in info.gpu.unwrap_or_default() {
+        assert!(
+            matches!(gpu.kind, GpuKind::Virtual | GpuKind::Cpu),
+            "{} came out as {:?}",
+            gpu.model,
+            gpu.kind
         );
     }
 }

@@ -19,6 +19,9 @@ type VulkanDevice = ();
 
 pub fn collect(ctx: &mut Ctx, vulkan: &[VulkanDevice]) -> Vec<Gpu> {
     let mut gpus = sys::gpus(ctx);
+    for gpu in gpus.iter_mut().filter(|g| is_virtual(g)) {
+        gpu.kind = GpuKind::Virtual;
+    }
 
     #[cfg(feature = "vulkan")]
     merge_vulkan(&mut gpus, vulkan);
@@ -47,6 +50,29 @@ pub fn collect(ctx: &mut Ctx, vulkan: &[VulkanDevice]) -> Vec<Gpu> {
     }
 
     gpus
+}
+
+/// Whether a hypervisor presents this adapter. Its memory can't tell.
+fn is_virtual(gpu: &Gpu) -> bool {
+    const VENDORS: [u32; 7] = [
+        0x1AF4, // virtio
+        0x1B36, // Red Hat (QXL)
+        0x1234, // QEMU standard VGA
+        0x15AD, // VMware
+        0x80EE, // VirtualBox
+        0x1AB8, // Parallels
+        0x1414, // Microsoft Hyper-V
+    ];
+    const APPLE_PARAVIRTUAL: (u32, u32) = (0x106B, 0xEEEE);
+
+    // WARP carries Microsoft's ID as well.
+    if gpu.kind == GpuKind::Cpu {
+        return false;
+    }
+    gpu.vendor_id.is_some_and(|id| VENDORS.contains(&id))
+        || gpu.vendor_id.zip(gpu.device_id) == Some(APPLE_PARAVIRTUAL)
+        // Hyper-V's isn't a PCI device on Windows, so its IDs may not say.
+        || gpu.model.contains("Hyper-V")
 }
 
 #[cfg(feature = "vulkan")]
@@ -360,7 +386,41 @@ pub(crate) fn blank_gpu(manufacturer: String, model: String) -> Gpu {
 
 #[cfg(test)]
 mod tests {
-    use super::canonical_pci_address;
+    use super::{blank_gpu, canonical_pci_address, is_virtual};
+    use crate::models::GpuKind::{self, *};
+
+    #[test]
+    fn virtual_machines_gpus_are_told_from_real_ones() {
+        let seen_as_virtual = |vendor: u32, device: u32, model: &str, guess: GpuKind| {
+            let mut gpu = blank_gpu(String::new(), model.into());
+            gpu.vendor_id = Some(vendor);
+            gpu.device_id = Some(device);
+            gpu.kind = guess;
+            is_virtual(&gpu)
+        };
+        for (vendor, device, model, guess) in [
+            (0x1AF4, 0x1050, "Virtio 1.0 GPU", Unknown),
+            (0x15AD, 0x0405, "VMware SVGA 3D", Discrete),
+            (0x1AB8, 0x4005, "Parallels Display Adapter (WDDM)", Discrete),
+            (
+                0x106B,
+                0xEEEE,
+                "Apple Paravirtualized Graphics Device",
+                Discrete,
+            ),
+            (0, 0, "Microsoft Hyper-V Video", Integrated),
+        ] {
+            assert!(seen_as_virtual(vendor, device, model, guess), "{model}");
+        }
+        for (vendor, device, model, guess) in [
+            (0x1414, 0x008C, "Microsoft Basic Render Driver", Cpu),
+            (0x106B, 0x0000, "Apple M1", Integrated),
+            (0x8086, 0x3E9B, "Intel(R) UHD Graphics 630", Integrated),
+            (0x10DE, 0x2882, "NVIDIA GeForce RTX 4060", Discrete),
+        ] {
+            assert!(!seen_as_virtual(vendor, device, model, guess), "{model}");
+        }
+    }
 
     #[test]
     fn pci_addresses_match_across_paddings() {

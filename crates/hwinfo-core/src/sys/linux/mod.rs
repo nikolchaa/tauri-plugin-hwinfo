@@ -694,17 +694,7 @@ fn classify_gpu(
     amd_board_info: bool,
     amd_northbridge_voltage: bool,
 ) -> GpuKind {
-    const VIRTUAL_VENDORS: [u32; 6] = [
-        0x1AF4, // virtio
-        0x1B36, // Red Hat (QXL)
-        0x1234, // QEMU standard VGA
-        0x15AD, // VMware
-        0x80EE, // VirtualBox
-        0x1414, // Microsoft Hyper-V
-    ];
-
     match vendor_id {
-        v if VIRTUAL_VENDORS.contains(&v) => GpuKind::Virtual,
         0x8086 => match pci_bus {
             Some(bus) if bus.eq_ignore_ascii_case("0000:00:02.0") => GpuKind::Integrated,
             Some(_) => GpuKind::Discrete,
@@ -1582,19 +1572,6 @@ mod tests {
         assert_eq!(nvidia, GpuKind::Discrete);
         let nouveau = classify_gpu(0x10DE, Some("0000:01:00.0"), Some("nouveau"), false, false);
         assert_eq!(nouveau, GpuKind::Unknown);
-
-        let virtio = classify_gpu(
-            0x1AF4,
-            Some("0000:00:01.0"),
-            Some("virtio-pci"),
-            false,
-            false,
-        );
-        assert_eq!(virtio, GpuKind::Virtual);
-        assert_eq!(
-            classify_gpu(0x15AD, None, None, false, false),
-            GpuKind::Virtual
-        );
     }
 
     #[test]
